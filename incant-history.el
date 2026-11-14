@@ -48,16 +48,55 @@ undo."
           (setq ok t))
       (if ok (accept-change-group group) (cancel-change-group group)))
     (undo-amalgamate-change-group group)
-    (push (cons window
-                (cl-mapcar (lambda (buffer head state)
-                             (with-current-buffer buffer
-                               (prog1 (cons buffer (cons (voxmacs--entries-since head) state))
-                                 (undo-boundary)
-                                 (setq voxmacs--tick (buffer-chars-modified-tick)))))
-                           buffers heads states))
-          voxmacs--history)
-    (setq voxmacs--redo nil)
-    (voxmacs--trim 'voxmacs--history)))
+    (voxmacs--remember window buffers heads states)))
+
+(defun voxmacs--remember (window buffers heads states)
+  "Remember a voice command that changed BUFFERS, whose undo lists were
+HEADS and cursors STATES before it, with WINDOW selected."
+  (push (cons window
+              (cl-mapcar (lambda (buffer head state)
+                           (with-current-buffer buffer
+                             (prog1 (cons buffer (cons (voxmacs--entries-since head) state))
+                               (undo-boundary)
+                               (setq voxmacs--tick (buffer-chars-modified-tick)))))
+                         buffers heads states))
+        voxmacs--history)
+  (setq voxmacs--redo nil)
+  (voxmacs--trim 'voxmacs--history))
+
+(defun voxmacs--edited-p (buffer)
+  "Whether BUFFER holds text a voice command edits: not a minibuffer,
+an internal buffer or a process's buffer, and with undo on."
+  (not (or (minibufferp buffer)
+           (string-prefix-p " " (buffer-name buffer))
+           (get-buffer-process buffer)
+           (eq (buffer-local-value 'buffer-undo-list buffer) t))))
+
+(defun voxmacs--record-changes (fn)
+  "Call FN, which may prompt or visit files, and remember what it changed
+as one voice command."
+  (let ((window (selected-window))
+        (before (mapcan (lambda (b)
+                          (when (voxmacs--edited-p b)
+                            (with-current-buffer b
+                              (undo-boundary)
+                              (list (list b buffer-undo-list (buffer-chars-modified-tick)
+                                          (voxmacs--cursor-state b))))))
+                        (buffer-list)))
+        changed)
+    (unwind-protect (funcall fn)
+      (dolist (buffer (buffer-list))
+        (when (voxmacs--edited-p buffer)
+          (pcase (assq buffer before)
+            (`(,_ ,head ,tick ,state)
+             (when (/= tick (buffer-chars-modified-tick buffer))
+               (push (list buffer head state) changed)))
+            ('nil
+             (when (buffer-local-value 'buffer-undo-list buffer)
+               (push (list buffer nil (voxmacs--cursor-state buffer)) changed))))))
+      (when changed
+        (setq changed (nreverse changed))
+        (voxmacs--remember window (mapcar #'car changed) (mapcar #'cadr changed) (mapcar #'caddr changed))))))
 
 (defun voxmacs--entries-since (head)
   "This buffer's undo entries added since HEAD, without boundaries."
