@@ -6,6 +6,7 @@
 
 ;; `voxmacs-heard' shows each phrase heard and how it went, newest last.
 ;; A command's phrase is a button describing the function that ran it.
+;; The mode line shows the last phrase for `voxmacs-heard-seconds'.
 
 ;;; Code:
 
@@ -15,6 +16,40 @@
   "Lines the log keeps."
   :type 'natnum
   :group 'voxmacs)
+
+(defcustom voxmacs-heard-seconds 4
+  "Seconds the mode line shows the last phrase heard while awake; 0
+never shows it."
+  :type 'number
+  :group 'voxmacs)
+
+(defface voxmacs-heard-failed '((t :inherit error))
+  "The last phrase heard in the mode line, when it was refused.")
+
+(defface voxmacs-heard-rejected '((t :inherit shadow))
+  "The last phrase heard in the mode line, when it was not a command.")
+
+(defvar voxmacs-heard--last nil
+  "(TEXT RESULT TIME) of the last phrase heard.")
+
+(defun voxmacs-heard-mode-line ()
+  "The last phrase heard, for the mode line, while it is recent."
+  (pcase voxmacs-heard--last
+    (`(,text ,result ,time)
+     (when (< (- (float-time) time) voxmacs-heard-seconds)
+       (concat " " (propertize (concat "\"" (string-replace "%" "%%" (truncate-string-to-width text 40 nil nil "...")) "\"")
+                               'face (pcase result
+                                       ('failed 'voxmacs-heard-failed)
+                                       ('rejected 'voxmacs-heard-rejected))))))))
+
+(defun voxmacs-heard--show (text result)
+  "Show TEXT in the mode line, unless RESULT says it was ignored."
+  (when (and (not (eq result 'ignored)) (> voxmacs-heard-seconds 0))
+    (setq voxmacs-heard--last (list text result (float-time)))
+    (force-mode-line-update t)
+    (run-with-timer voxmacs-heard-seconds nil #'force-mode-line-update t)))
+
+(add-hook 'voxmacs-command-functions #'voxmacs-heard--show)
 
 (defconst voxmacs-heard--buffer "*voxmacs heard*")
 
