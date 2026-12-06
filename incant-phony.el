@@ -19,8 +19,9 @@
 ;; the vocabularies where that part's version wins.
 ;;
 ;; Each rule and template binds every element of its pattern and
-;; evaluates to (BINDINGS . WORDS): the bindings the grammar's meanings
-;; read, as `voxmacs-grammar-parse' has them, and the words said.
+;; evaluates to its bindings: what the grammar's meanings read, as
+;; `voxmacs-grammar-parse' has them.  The words each command took come
+;; from the parse.
 ;;
 ;; A renamable literal is a dictionary of one entry, which
 ;; `voxmacs-grammar' fills with the literal as said now.
@@ -100,7 +101,7 @@ first, what each argument is: (:ref . NAME), (:literal . STRING), (:word
 
   (defun voxmacs-phony--defun (name pattern plain options)
     "A `phony-defun' of NAME matching PATTERN, a list of elements, whose
-value is (BINDINGS . WORDS).  PLAIN is as for `voxmacs-phony--bind';
+value is its bindings.  PLAIN is as for `voxmacs-phony--bind';
 OPTIONS are more keyword arguments."
     (let* ((specs (list nil))
            (bound (mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) pattern))
@@ -116,34 +117,22 @@ OPTIONS are more keyword arguments."
          (phony-defun ,name ,bound
            :module voxmacs
            ,@options
-           (voxmacs-phony--result ,(vconcat (reverse (car specs))) (list ,@args)))))))
+           (voxmacs-phony--bindings ,(vconcat (reverse (car specs))) (list ,@args)))))))
 
-(defun voxmacs-phony--result (specs values)
-  "(BINDINGS . WORDS) of a match whose arguments, described by SPECS, have
-VALUES, nil for those not matched."
-  (let (bindings words)
-    (cl-loop
-     for spec across specs for value in values when value
-     do (pcase spec
-          (`(:ref . ,name)
-           (if (stringp (car value))
-               ;; A slot's value is (ENTRY . SPOKEN).
-               (progn (push (cons name (car value)) bindings)
-                      (push (cdr value) words))
-             (push (cons name (car value)) bindings)
-             (push (string-join (cdr value) " ") words)))
-          (`(:literal . ,literal)
-           (push (cons (concat "{" literal "}") literal) bindings)
-           (push (cdr value) words))
-          (`(:word . ,word) (push word words))
-          ('(:wake) (push (cdr value) words))
-          ('(:text) (push (cons "text" value) bindings)
-                    (push value words))))
-    (cons (nreverse bindings) (split-string (string-join (nreverse words) " ")))))
+(defun voxmacs-phony--bindings (specs values)
+  "The bindings of a match whose arguments, described by SPECS, have
+VALUES, nil for those not matched.  A slot's value is its entry, a
+rule's its bindings."
+  (cl-loop for spec across specs for value in values
+           when value
+           append (pcase spec
+                    (`(:ref . ,name) (list (cons name value)))
+                    (`(:literal . ,literal) (list (cons (concat "{" literal "}") literal)))
+                    ('(:text) (list (cons "text" value))))))
 
 (defun voxmacs-phony--entries (entries)
   "A dictionary alist for the slot ENTRIES: each said as itself."
-  (mapcar (lambda (entry) (cons entry (cons entry entry))) entries))
+  (mapcar (lambda (entry) (cons entry entry)) entries))
 
 (defmacro voxmacs-slot (name &rest args)
   "Define the slot NAME, a dictionary of words.  ARGS are keywords, then
