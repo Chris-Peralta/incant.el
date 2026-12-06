@@ -31,6 +31,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'phony)
+(unless (fboundp 'phony-parse-detailed)
+  (error "voxmacs needs phony from https://github.com/Chris-Peralta/phony.el, not MELPA's"))
 (require 'phony-engine)
 
 (phony-define-module voxmacs)
@@ -341,8 +343,13 @@ member on its own line.  An alist is an object, a vector an array."
 (defun voxmacs-phony--expand (pattern grammar)
   "PATTERN, from `phony-rule-pattern', as a list of templates, each a
 list of words, [optional] parts and <slots>.  Throw `unsayable' with the
-reason when the vocabulary cannot say it."
-  (cl-flet ((expand (p) (voxmacs-phony--expand p grammar)))
+reason when the vocabulary cannot say it, as soon as there are too many."
+  (cl-flet ((expand (p) (voxmacs-phony--expand p grammar))
+            (limit (templates)
+              (setq templates (delete-dups templates))
+              (when (length> templates voxmacs-phony--most-templates)
+                (throw 'unsayable (format "it has more than %d alternatives" voxmacs-phony--most-templates)))
+              templates))
     (pcase pattern
       ((pred stringp) (list (split-string (downcase pattern))))
       ('phony--builtin-phrase (list (list "<text>")))
@@ -354,9 +361,9 @@ reason when the vocabulary cannot say it."
       (`(seq . ,items)
        (seq-reduce (lambda (acc item)
                      (let ((tails (expand item)))
-                       (mapcan (lambda (head) (mapcar (lambda (tail) (append head tail)) tails)) acc)))
+                       (limit (mapcan (lambda (head) (mapcar (lambda (tail) (append head tail)) tails)) acc))))
                    items '(nil)))
-      (`(| . ,alternatives) (mapcan #'expand alternatives))
+      (`(| . ,alternatives) (limit (mapcan #'expand alternatives)))
       (`(\? ,item)
        (mapcar (lambda (words) (list (format "[%s]" (string-join words " ")))) (expand item)))
       (`(,(and (pred symbolp) (pred (lambda (s) (not (memq s '(+ *)))))) ,inner) (expand inner))
@@ -369,8 +376,6 @@ saying why it cannot be."
     (let ((templates (delete-dups (mapcar (lambda (words) (string-join words " "))
                                           (voxmacs-phony--expand (phony-rule-pattern name grammar) grammar)))))
       (cond
-       ((length> templates voxmacs-phony--most-templates)
-        (format "it has more than %d alternatives" voxmacs-phony--most-templates))
        ((seq-some (lambda (tm) (string-search "<text>" (string-remove-suffix "<text>" tm))) templates)
         "free words do not end it")
        (t templates)))))
