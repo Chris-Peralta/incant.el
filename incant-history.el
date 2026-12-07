@@ -30,6 +30,11 @@ MARK-ACTIVE BUFFER-WINDOW).")
 (defvar-local voxmacs--tick nil
   "`buffer-chars-modified-tick' after the last voice edit or voice undo.")
 
+(defvar voxmacs--recording nil
+  "The `recursion-depth' at which `voxmacs--record-changes' makes what it
+calls one voice command, so the edits in it are not voice commands of
+their own; edits in a prompt it opens still are.")
+
 (defun voxmacs--undoable (buffers fn)
   "Call FN as one undo step in each of BUFFERS, and remember it for voice
 undo."
@@ -48,7 +53,8 @@ undo."
           (setq ok t))
       (if ok (accept-change-group group) (cancel-change-group group)))
     (undo-amalgamate-change-group group)
-    (voxmacs--remember window buffers heads states)))
+    (unless (eql voxmacs--recording (recursion-depth))
+      (voxmacs--remember window buffers heads states))))
 
 (defun voxmacs--remember (window buffers heads states)
   "Remember a voice command that changed BUFFERS, whose undo lists were
@@ -84,7 +90,7 @@ as one voice command."
                                           (voxmacs--cursor-state b))))))
                         (buffer-list)))
         changed)
-    (unwind-protect (funcall fn)
+    (unwind-protect (let ((voxmacs--recording (recursion-depth))) (funcall fn))
       (dolist (buffer (buffer-list))
         (when (voxmacs--edited-p buffer)
           (pcase (assq buffer before)

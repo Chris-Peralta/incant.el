@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 
-;; Every use of a private function or variable of hatty, cursorfree or
-;; multiple-cursors goes through here, so a dependency update that
+;; Every use of a private function or variable of hatty, cursorfree,
+;; multiple-cursors or phony goes through here, so a dependency update that
 ;; changes one touches only this file.
 
 ;;; Code:
@@ -13,6 +13,7 @@
 (require 'hatty)
 (require 'cursorfree-core)
 (require 'multiple-cursors)
+(require 'phony)
 
 ;;;; hatty
 
@@ -57,6 +58,20 @@ or with ON nil no longer."
     (if on
         (add-to-list 'mc--default-cmds-to-run-once command)
       (setq mc--default-cmds-to-run-once (delq command mc--default-cmds-to-run-once)))))
+
+;;;; phony
+
+(defun voxmacs-compat-provider-module (module)
+  "The module the interfaces of MODULE find providers in, or nil."
+  (gethash module (phony--grammar-module-provision phony--default-grammar)))
+
+(defun voxmacs-compat-set-provider-module (module provider)
+  "Have the interfaces of MODULE find providers in the module PROVIDER, or
+with nil in none, as `phony-provide-from' does."
+  (cl-incf phony--definitions-tick)
+  (if provider
+      (puthash module provider (phony--grammar-module-provision phony--default-grammar))
+    (remhash module (phony--grammar-module-provision phony--default-grammar))))
 
 (provide 'voxmacs-compat)
 ;;; voxmacs-compat.el ends here
