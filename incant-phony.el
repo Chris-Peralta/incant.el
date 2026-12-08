@@ -8,8 +8,9 @@
 ;; each rule and template a procedure rule, in the `voxmacs' module.
 ;; `voxmacs-vocabulary.el' holds the definitions, written with the
 ;; macros here, which keep voxmacs's properties of each rule in
-;; `voxmacs-compat'.  `voxmacs-phony-write' writes the vocabulary file
-;; the Go helper, the bake-off and `testaudio' read.
+;; `voxmacs-compat'.  `voxmacs-phony-vocabulary' builds the vocabulary
+;; Emacs sends the helper, and `voxmacs-phony-write' writes it to the
+;; file the Go tests, the bake-off and `testaudio' read.
 ;;
 ;; A vocabulary part (awake, code-scopes, dictation, asleep) is a
 ;; pseudo-mode, `voxmacs-vocabulary-PART': its templates are
@@ -37,8 +38,9 @@
 
 (defvar voxmacs-phony--data nil
   "Plist of the vocabulary's settings that are not rules: :version,
-:parts, :letters, :ordinals, :numbers, :drop, :chain, :mixes, :wake and
-:text (the meaning of free words).")
+:parts, :letters, :ordinals, :numbers, :drop, :chain, :mixes, :wake,
+:text (the meaning of free words) and :code, the vocabularies a code
+buffer is heard with awake and mixed, as (AWAKE . MIXED).")
 
 (defmacro voxmacs-vocabulary-data (&rest plist)
   "Set the vocabulary's settings that are not rules to PLIST.
@@ -518,10 +520,14 @@ COMMANDS, if given, are what `voxmacs-phony-user-rules' gives for it."
                 (format "voxmacs leaves out `%s': %s" name reason)))
             (or commands (voxmacs-phony-user-rules grammar))))
 
+(defun voxmacs-phony-vocabulary-json (grammar)
+  "The vocabulary of GRAMMAR as JSON text, as the vocabulary file has it."
+  (voxmacs-phony--json (voxmacs-phony-vocabulary grammar) 0))
+
 (defun voxmacs-phony-write (path)
   "Write the vocabulary file of the current definitions to PATH."
   (with-temp-file path
-    (insert (voxmacs-phony--json (voxmacs-phony-vocabulary (voxmacs-compat-grammar)) 0) "\n")))
+    (insert (voxmacs-phony-vocabulary-json (voxmacs-compat-grammar)) "\n")))
 
 (provide 'voxmacs-phony)
 ;;; voxmacs-phony.el ends here

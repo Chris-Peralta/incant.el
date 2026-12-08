@@ -104,9 +104,14 @@ phony's table of rules reuses a removed rule's place.")
   (with-memoization (gethash name voxmacs-compat--order)
     (cl-incf voxmacs-compat--defined)))
 
+(defvar voxmacs-compat-definitions-tick 0
+  "Incremented whenever voxmacs defines a rule, and whenever phony gives
+the voxmacs engine a changed grammar, which may redefine one.")
+
 (defun voxmacs-compat-define (name properties)
   "Record that voxmacs defines the rule NAME with PROPERTIES, a plist."
   (voxmacs-compat--place-name name)
+  (cl-incf voxmacs-compat-definitions-tick)
   (puthash name properties voxmacs-compat--properties))
 
 (defun voxmacs-compat--place (rule grammar)
@@ -504,6 +509,7 @@ AST, the words of TEXT it took and its share of the cost."
 
 (cl-defmethod phony--backend-sync-grammar ((_engine (eql 'voxmacs)) grammar)
   "Say the user's rules of GRAMMAR and warn of those voxmacs cannot."
+  (cl-incf voxmacs-compat-definitions-tick)
   (setq voxmacs-compat--engine-grammar grammar
         voxmacs-compat--active (voxmacs-compat--active
                                 (seq-filter (lambda (rule) (and (phony--rule-active-p rule)
