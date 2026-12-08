@@ -15,7 +15,7 @@ pin hatty.el https://github.com/ErikPrantare/hatty.el 65e3548e33e83ed2932733e708
 pin cursorfree.el https://github.com/ErikPrantare/cursorfree.el 6029fed944fe99d4eec6660f69483d16ac0307c0
 pin multiple-cursors.el https://github.com/magnars/multiple-cursors.el 6086e34e86cc9c305c693f440e648588335669c9
 pin simulacrum.el https://github.com/ErikPrantare/simulacrum.el 38583c7e16e3099f027f6081441b689e3ec5baac
-pin phony.el https://github.com/Chris-Peralta/phony.el bcc55e7778369a946e14d42393ad3caad3a7f44f
+pin phony.el https://github.com/ErikPrantare/phony.el 5e47b93f7fa9027e26c8e8f2796454ab2bcd9372
 # Compiled, as a package manager installs them: phony's parser makes
 # closures, which are slow interpreted.
 revs=$(git -C .deps/phony.el rev-parse HEAD; git -C .deps/simulacrum.el rev-parse HEAD)

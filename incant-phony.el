@@ -7,9 +7,9 @@
 ;; voxmacs defines its grammar with phony: each slot is a dictionary,
 ;; each rule and template a procedure rule, in the `voxmacs' module.
 ;; `voxmacs-vocabulary.el' holds the definitions, written with the
-;; macros here.  This file also makes voxmacs a phony recognition
-;; engine, `voxmacs', whose export writes the vocabulary file the Go
-;; helper, the bake-off and `testaudio' read.
+;; macros here, which keep voxmacs's properties of each rule in
+;; `voxmacs-compat'.  `voxmacs-phony-write' writes the vocabulary file
+;; the Go helper, the bake-off and `testaudio' read.
 ;;
 ;; A vocabulary part (awake, code-scopes, dictation, asleep) is a
 ;; pseudo-mode, `voxmacs-vocabulary-PART': its templates are
@@ -31,9 +31,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'phony)
-(unless (fboundp 'phony-parse-detailed)
-  (error "voxmacs needs phony from https://github.com/Chris-Peralta/phony.el, not MELPA's"))
-(require 'phony-engine)
+(require 'voxmacs-compat)
 
 (phony-define-module voxmacs)
 
@@ -51,11 +49,13 @@ uses: a chain is commands, separators and enders in an order
   (let ((chain (plist-get plist :chain)))
     `(progn
        (setq voxmacs-phony--data ',plist)
+       (voxmacs-compat-define 'voxmacs-chain/separator '(:chain separator))
        (phony-defun voxmacs-chain/separator ,(plist-get chain :separator)
-         :module voxmacs :interactive (voxmacs-chain) :properties (:chain separator)
+         :module voxmacs :interactive (voxmacs-chain)
          nil)
+       (voxmacs-compat-define 'voxmacs-chain/ender '(:chain ender))
        (phony-defun voxmacs-chain/ender ,(plist-get chain :ender)
-         :module voxmacs :interactive (voxmacs-chain) :properties (:chain ender)
+         :module voxmacs :interactive (voxmacs-chain)
          nil))))
 
 (defun voxmacs-phony-data (key)
@@ -101,21 +101,24 @@ first, what each argument is: (:ref . NAME), (:literal . STRING), (:word
         (`(| . ,rest) `(| ,@(mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) rest)))
         (_ `(seq ,@(mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) pattern))))))
 
-  (defun voxmacs-phony--defun (name pattern plain options)
+  (defun voxmacs-phony--defun (name pattern plain properties options)
     "A `phony-defun' of NAME matching PATTERN, a list of elements, whose
 value is its bindings.  PLAIN is as for `voxmacs-phony--bind';
-OPTIONS are more keyword arguments."
+PROPERTIES are voxmacs's and OPTIONS more keyword arguments."
     (let* ((specs (list nil))
            (bound (mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) pattern))
            (args (cl-loop for i below (length (car specs)) collect (intern (format "x%d" i)))))
       `(progn
          ,@(seq-keep (pcase-lambda (`(,kind . ,literal))
                        (when (eq kind :literal)
-                         `(unless (phony-rule-property ',(voxmacs-phony-literal-symbol literal) :literal)
-                            (phony-define-dictionary ,(voxmacs-phony-literal-symbol literal)
-                              :module voxmacs :properties (:literal ,literal)
-                              (voxmacs-phony--entries '(,literal))))))
+                         (let ((symbol (voxmacs-phony-literal-symbol literal)))
+                           `(unless (voxmacs-compat-rule-property ',symbol :literal)
+                              (voxmacs-compat-define ',symbol '(:literal ,literal))
+                              (phony-define-dictionary ,symbol
+                                :module voxmacs
+                                (voxmacs-phony--entries '(,literal)))))))
                      (car specs))
+         (voxmacs-compat-define ',name ',properties)
          (phony-defun ,name ,bound
            :module voxmacs
            ,@options
@@ -145,12 +148,14 @@ the words.  Keywords give the slot's meanings (see `voxmacs-rule'):
   :copy-of SLOT    it has SLOT's words, and is emptied apart from it"
   (declare (indent 1))
   (pcase-let ((`(,keywords . ,words) (voxmacs-phony--split args)))
-    `(phony-define-dictionary ,(voxmacs-phony-symbol name)
-       :module voxmacs
-       :properties (:voxmacs-name ,(symbol-name name) :words ,words ,@keywords)
-       ,(if-let* ((original (plist-get keywords :copy-of)))
-            `(phony-dictionary-alist ',(voxmacs-phony-symbol original))
-          `(voxmacs-phony--entries ',words)))))
+    `(progn
+       (voxmacs-compat-define ',(voxmacs-phony-symbol name)
+                              '(:voxmacs-name ,(symbol-name name) :words ,words ,@keywords))
+       (phony-define-dictionary ,(voxmacs-phony-symbol name)
+         :module voxmacs
+         ,(if-let* ((original (plist-get keywords :copy-of)))
+              `(phony-dictionary-alist ',(voxmacs-phony-symbol original))
+            `(voxmacs-phony--entries ',words))))))
 
 (defmacro voxmacs-rule (name parts &rest args)
   "Define rule NAME of the vocabulary PARTS, a list of symbols.  ARGS are
@@ -174,19 +179,18 @@ ALTERNATIVES...).  Keywords give its meanings:
                                                       unless (eq k :versioned) append (list k v)))))
     `(progn
        ,@(when versioned
-           `((unless (phony-rule-property ',symbol :voxmacs-name)
-               (phony-define-open-rule ,symbol
-                 :module voxmacs
-                 :properties (:voxmacs-name ,(symbol-name name) :dispatch t)))))
+           `((unless (voxmacs-compat-rule-property ',symbol :voxmacs-name)
+               (voxmacs-compat-define ',symbol '(:voxmacs-name ,(symbol-name name) :dispatch t))
+               (phony-define-open-rule ,symbol :module voxmacs))))
        ,(voxmacs-phony--defun
          version
          (if (cdr alternatives)
              (list (cons '| (mapcar (lambda (a) (if (consp a) a (list a))) alternatives)))
            (if (consp (car alternatives)) (car alternatives) alternatives))
          t
+         properties
          `(:interactive nil
-           ,@(when versioned `(:contributes-to ,symbol :mode (,version)))
-           :properties ,properties)))))
+           ,@(when versioned `(:contributes-to ,symbol :mode (,version))))))))
 
 (eval-and-compile
   (defun voxmacs-phony--slug (pattern)
@@ -208,8 +212,8 @@ voxmacs-PART/WORDS, WORDS its pattern's words and names."
   (declare (indent 1))
   (voxmacs-phony--defun (intern (format "voxmacs-%s/%s" part (voxmacs-phony--slug pattern)))
                         pattern (plist-get keywords :plain)
-                        `(:interactive (,(intern (format "voxmacs-vocabulary-%s" part)))
-                          :properties (:part ,part :plain ,(plist-get keywords :plain)))))
+                        `(:part ,part :plain ,(plist-get keywords :plain))
+                        `(:interactive (,(intern (format "voxmacs-vocabulary-%s" part))))))
 
 ;;;; Export
 
@@ -218,16 +222,16 @@ voxmacs-PART/WORDS, WORDS its pattern's words and names."
   (pcase symbol
     ('phony--builtin-phrase "text")
     ((guard (eq symbol (voxmacs-phony-symbol "wake"))) "wake")
-    (_ (or (plist-get (phony-rule-properties symbol grammar) :voxmacs-name)
+    (_ (or (plist-get (voxmacs-compat-rule-properties symbol grammar) :voxmacs-name)
            (symbol-name symbol)))))
 
 (defun voxmacs-phony--literal (symbol grammar)
   "The renamable literal whose dictionary is SYMBOL in GRAMMAR, or nil."
   (and (not (eq symbol 'phony--builtin-phrase))
-       (plist-get (phony-rule-properties symbol grammar) :literal)))
+       (plist-get (voxmacs-compat-rule-properties symbol grammar) :literal)))
 
 (defun voxmacs-phony--text (pattern word reference rule)
-  "PATTERN, from `phony-rule-pattern', as vocabulary text: a sequence's
+  "PATTERN, from `voxmacs-compat-rule-pattern', as vocabulary text: a sequence's
 items joined, (? X) as [X], (+ X) as X+ and (* X) as [X+].  WORD gives
 a string's text, REFERENCE a rule symbol's.  RULE gives the <name> of a
 rule with the alternatives it is given, for a nested (| ...) and for
@@ -266,7 +270,7 @@ what repeats when it is more than one word or name."
     (format "<%s>" (voxmacs-phony--name symbol grammar))))
 
 (defun voxmacs-phony--render (pattern grammar plain &optional made)
-  "PATTERN, from `phony-rule-pattern', as template text.  Strings are
+  "PATTERN, from `voxmacs-compat-rule-pattern', as template text.  Strings are
 plain words when PLAIN is t or they are in PLAIN, {literals} otherwise.
 The rules it makes are pushed onto the car of MADE, as (NAME
 . ALTERNATIVES)."
@@ -282,15 +286,15 @@ The rules it makes are pushed onto the car of MADE, as (NAME
   "Rule NAME's alternatives in GRAMMAR, as template text, MADE as for
 `voxmacs-phony--render'."
   (mapcar (lambda (a) (voxmacs-phony--render a grammar t made))
-          (voxmacs-phony--top (phony-rule-pattern name grammar))))
+          (voxmacs-phony--top (voxmacs-compat-rule-pattern name grammar))))
 
 (defun voxmacs-phony--vocabulary-rules (grammar)
   "The voxmacs rules of GRAMMAR, in definition order, and their properties."
   (seq-keep (lambda (name)
-              (let ((props (phony-rule-properties name grammar)))
+              (let ((props (voxmacs-compat-rule-properties name grammar)))
                 (when (or (plist-get props :voxmacs-name) (plist-get props :part))
                   (cons name props))))
-            (phony-grammar-rule-names grammar)))
+            (voxmacs-compat-rule-names grammar)))
 
 (defun voxmacs-phony--part (part rules grammar)
   "The vocabulary PART of GRAMMAR, whose voxmacs RULES are from
@@ -303,10 +307,10 @@ list of its templates."
                               (vconcat (voxmacs-phony--alternatives name grammar made))))
                       (seq-filter (pcase-lambda (`(,name . ,props))
                                     (and (memq part (plist-get props :parts))
-                                         (eq (phony-rule-type name grammar) 'procedure)))
+                                         (eq (voxmacs-compat-rule-type name grammar) 'procedure)))
                                   rules)))
          (templates (mapcar (pcase-lambda (`(,name . ,props))
-                              (voxmacs-phony--render (phony-rule-pattern name grammar)
+                              (voxmacs-phony--render (voxmacs-compat-rule-pattern name grammar)
                                                      grammar (plist-get props :plain) made))
                             (seq-filter (lambda (r) (eq (plist-get (cdr r) :part) part)) rules))))
     (list part
@@ -318,7 +322,7 @@ list of its templates."
   "The vocabulary file's contents for the finalized phony GRAMMAR, as an
 alist in the order the file has its keys."
   (let* ((rules (voxmacs-phony--vocabulary-rules grammar))
-         (slots (seq-filter (lambda (r) (eq (phony-rule-type (car r) grammar) 'dictionary)) rules))
+         (slots (seq-filter (lambda (r) (eq (voxmacs-compat-rule-type (car r) grammar) 'dictionary)) rules))
          (named (lambda (key)
                   (seq-keep (pcase-lambda (`(,name . ,props))
                               (and (plist-member props key) (not (eq name (voxmacs-phony-symbol "wake")))
@@ -400,8 +404,8 @@ cannot say it."
 (defun voxmacs-phony--vocabulary-p (symbol grammar)
   "Whether the rule SYMBOL of GRAMMAR is a slot, rule or literal of the
 vocabulary."
-  (and (eq (phony-rule-module symbol grammar) 'voxmacs)
-       (let ((props (phony-rule-properties symbol grammar)))
+  (and (eq (voxmacs-compat-rule-module symbol grammar) 'voxmacs)
+       (let ((props (voxmacs-compat-rule-properties symbol grammar)))
          (or (plist-get props :voxmacs-name) (plist-get props :literal)))))
 
 (defun voxmacs-phony--user-reference (symbol grammar exported needs)
@@ -413,12 +417,14 @@ their own."
   (pcase symbol
     ('phony--builtin-phrase "<text>")
     ('phony--builtin-word "<word>")
+    ((guard (not (voxmacs-compat-rule-defined-p symbol grammar)))
+     (throw 'unsayable (format "`%s' is not defined" symbol)))
     ((guard (voxmacs-phony--vocabulary-p symbol grammar)) (voxmacs-phony--reference symbol grammar))
     (_
-     (pcase (phony-rule-type symbol grammar)
+     (pcase (voxmacs-compat-rule-type symbol grammar)
        ('dictionary (push symbol (cdr needs)) (format "<%s>" (voxmacs-phony-user-slot symbol)))
        ('interface
-        (voxmacs-phony--user-reference (or (phony-interface-provider symbol grammar)
+        (voxmacs-phony--user-reference (or (voxmacs-compat-interface-provider symbol grammar)
                                            (throw 'unsayable (format "`%s' has no provider" symbol)))
                                        grammar exported needs))
        (_
@@ -444,11 +450,11 @@ their own."
      (let ((done
             (catch 'unsayable
               (let* ((needs (list nil))
-                     (procedure (eq (phony-rule-type symbol grammar) 'procedure))
+                     (procedure (eq (voxmacs-compat-rule-type symbol grammar) 'procedure))
                      (alternatives
                       (if procedure
                           (mapcar (lambda (p) (voxmacs-phony--user-text p grammar exported needs))
-                                  (voxmacs-phony--top (phony-rule-pattern symbol grammar)))
+                                  (voxmacs-phony--top (voxmacs-compat-rule-pattern symbol grammar)))
                         (voxmacs-phony--user-open symbol grammar exported needs)))
                      (name (format "user-rule/%s" symbol)))
                 (cond
@@ -469,7 +475,7 @@ as `voxmacs-phony--user-text' has them, or throw why none can."
                           (ignore (setq reason (or reason text)))
                         (voxmacs-phony--add-needs needs more)
                         (car text))))
-                  (phony-rule-alternatives symbol grammar))
+                  (voxmacs-compat-rule-alternatives symbol grammar))
         (throw 'unsayable (or reason (format "`%s' has no alternatives" symbol))))))
 
 (defun voxmacs-phony--user-command (name grammar exported)
@@ -479,7 +485,7 @@ as `voxmacs-phony--user-text' has them, or throw why none can."
   (let* ((needs (list nil))
          (templates (catch 'unsayable
                       (mapcar (lambda (p) (voxmacs-phony--user-text p grammar exported needs))
-                              (voxmacs-phony--top (phony-rule-pattern name grammar))))))
+                              (voxmacs-phony--top (voxmacs-compat-rule-pattern name grammar))))))
     (cond
      ((stringp templates) (list :unsayable templates))
      (t (list :templates (delete-dups templates)
@@ -491,25 +497,24 @@ as `voxmacs-phony--user-text' has them, or throw why none can."
 of (NAME . EXPORT), EXPORT from `voxmacs-phony--user-command'."
   (let ((exported (make-hash-table :test #'eq)))
     (seq-keep (lambda (name)
-                (and (eq (phony-rule-type name grammar) 'procedure)
-                     (not (eq (phony-rule-module name grammar) 'voxmacs))
-                     (phony-rule-interactive-modes name grammar)
+                (and (eq (voxmacs-compat-rule-type name grammar) 'procedure)
+                     (not (eq (voxmacs-compat-rule-module name grammar) 'voxmacs))
+                     (voxmacs-compat-rule-interactive-modes name grammar)
                      (cons name (voxmacs-phony--user-command name grammar exported))))
-              (phony-grammar-rule-names grammar))))
+              (voxmacs-compat-rule-names grammar))))
 
-(phony-register-engine 'voxmacs 'voxmacs-phony)
-
-(cl-defmethod phony-engine-diagnostics ((_engine (eql voxmacs)) grammar)
-  "Warn of the user rules of GRAMMAR voxmacs cannot say."
+(defun voxmacs-phony-left-out (grammar &optional commands)
+  "Warnings of the user's rules of GRAMMAR that voxmacs cannot say.
+COMMANDS, if given, are what `voxmacs-phony-user-rules' gives for it."
   (seq-keep (pcase-lambda (`(,name . ,export))
               (when-let* ((reason (plist-get export :unsayable)))
-                (phony-make-diagnostic (format "voxmacs leaves out `%s': %s" name reason) 'warning)))
-            (voxmacs-phony-user-rules grammar)))
+                (format "voxmacs leaves out `%s': %s" name reason)))
+            (or commands (voxmacs-phony-user-rules grammar))))
 
-(cl-defmethod phony-engine-write ((_engine (eql voxmacs)) grammar path)
-  "Write GRAMMAR's vocabulary file to PATH."
+(defun voxmacs-phony-write (path)
+  "Write the vocabulary file of the current definitions to PATH."
   (with-temp-file path
-    (insert (voxmacs-phony--json (voxmacs-phony-vocabulary grammar) 0) "\n")))
+    (insert (voxmacs-phony--json (voxmacs-phony-vocabulary (voxmacs-compat-grammar)) 0) "\n")))
 
 (provide 'voxmacs-phony)
 ;;; voxmacs-phony.el ends here
