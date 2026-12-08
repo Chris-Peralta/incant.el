@@ -13,7 +13,7 @@
 
 (require 'voxmacs-process)
 
-(defconst voxmacs-version "0.0.2"
+(defconst voxmacs-version "0.0.3"
   "The package version, as in voxmacs.el's header.  A release tagged
 v<version> holds the matching helper.")
 
