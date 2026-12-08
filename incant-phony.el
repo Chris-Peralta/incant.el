@@ -145,6 +145,8 @@ the words.  Keywords give the slot's meanings (see `voxmacs-rule'):
   :action t        its word names the action
   :command STRING  it names the command: STRING, or its word when \"\"
   :field STRING    its word fills the command's field STRING
+  :role STRING     what voxmacs's target reader takes it for, one of
+                   `voxmacs-grammar-roles'
   :copy-of SLOT    it has SLOT's words, and is emptied apart from it"
   (declare (indent 1))
   (pcase-let ((`(,keywords . ,words) (voxmacs-phony--split args)))
@@ -167,6 +169,7 @@ ALTERNATIVES...).  Keywords give its meanings:
                    or none when \"\"
   :command STRING  it names the command, as for `voxmacs-slot'
   :field STRING    it fills the command's field STRING
+  :role STRING     as for `voxmacs-slot'
   :versioned t     each part has its own version of NAME, the first part
                    of a vocabulary winning"
   (declare (indent 2))
@@ -352,7 +355,11 @@ alist in the order the file has its keys."
        (targets . ,(funcall named :target))
        (actions . ,(vconcat (mapcar #'car (seq-filter #'cdr (funcall named :action)))))
        (commands . ,(append (funcall named :command) (list (cons "text" (plist-get text :command)))))
-       (fields . ,(append (funcall named :field) (list (cons "text" (plist-get text :field))))))
+       (fields . ,(append (funcall named :field) (list (cons "text" (plist-get text :field)))))
+       (roles . ,(let ((roles (seq-uniq (funcall named :role))))
+                   (when-let* ((twice (seq-find (lambda (r) (cdr (assoc (car r) (cdr (member r roles))))) roles)))
+                     (error "%s has two roles" (car twice)))
+                   roles)))
       (wake . ,(let ((wake (voxmacs-phony-data :wake)))
                  `((phrase . ,(plist-get wake :phrase))
                    (candidates . ,(vconcat (plist-get wake :candidates))))))

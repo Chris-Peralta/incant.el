@@ -5,7 +5,7 @@
 ;;; Commentary:
 
 ;; Each voice command is one undo step in every buffer it touches, and
-;; "scratch that" and "redo that" replay those steps.  Commands may
+;; `voxmacs-undo' and `voxmacs-redo' replay those steps.  Commands may
 ;; arrive from a process filter, outside the command loop, so undo
 ;; boundaries are made here.
 
@@ -22,8 +22,8 @@ command, and for each buffer it touched (BUFFER UNDO-ENTRIES POINT MARK
 MARK-ACTIVE BUFFER-WINDOW).")
 
 (defvar voxmacs--redo nil
-  "Voice commands \"scratch that\" undid, newest first, as in
-`voxmacs--history', for \"redo that\".  A new voice command clears it.")
+  "Voice commands `voxmacs-undo' undid, newest first, as in
+`voxmacs--history', for `voxmacs-redo'.  A new voice command clears it.")
 
 (defconst voxmacs--history-length 100)
 
@@ -34,6 +34,10 @@ MARK-ACTIVE BUFFER-WINDOW).")
   "The `recursion-depth' at which `voxmacs--record-changes' makes what it
 calls one voice command, so the edits in it are not voice commands of
 their own; edits in a prompt it opens still are.")
+
+(defvar voxmacs--replayed nil
+  "Whether the voice command being recorded ran a voice undo or redo,
+which is not a voice command of its own.")
 
 (defun voxmacs--undoable (buffers fn)
   "Call FN as one undo step in each of BUFFERS, and remember it for voice
@@ -89,6 +93,7 @@ as one voice command."
                               (list (list b buffer-undo-list (buffer-chars-modified-tick)
                                           (voxmacs--cursor-state b))))))
                         (buffer-list)))
+        (voxmacs--replayed nil)
         changed)
     (unwind-protect (let ((voxmacs--recording (recursion-depth))) (funcall fn))
       (dolist (buffer (buffer-list))
@@ -100,7 +105,7 @@ as one voice command."
             ('nil
              (when (buffer-local-value 'buffer-undo-list buffer)
                (push (list buffer nil (voxmacs--cursor-state buffer)) changed))))))
-      (when changed
+      (when (and changed (not voxmacs--replayed))
         (setq changed (nreverse changed))
         (voxmacs--remember window (mapcar #'car changed) (mapcar #'cadr changed) (mapcar #'caddr changed))))))
 
@@ -139,6 +144,7 @@ and push what undoes that onto the stack TO.  VERB names it in messages."
           (selected (selected-window))
           inverse)
       (set from (cdr (symbol-value from)))
+      (when (eql voxmacs--recording (recursion-depth)) (setq voxmacs--replayed t))
       (pcase-dolist (`(,buffer ,entries ,pt ,mk ,active ,buffer-window) changes)
         (when (buffer-live-p buffer)
           (with-current-buffer buffer
@@ -151,6 +157,17 @@ and push what undoes that onto the stack TO.  VERB names it in messages."
       (set to (cons (cons selected (nreverse inverse)) (symbol-value to)))
       (when (window-live-p window) (select-window window))
       (setq deactivate-mark nil))))
+
+(defun voxmacs-undo ()
+  "Undo the last voice command in every buffer it changed.
+Refuse when one of them was edited since."
+  (interactive)
+  (voxmacs--replay 'voxmacs--history 'voxmacs--redo "undo"))
+
+(defun voxmacs-redo ()
+  "Redo what `voxmacs-undo' undid, until another voice command runs."
+  (interactive)
+  (voxmacs--replay 'voxmacs--redo 'voxmacs--history "redo"))
 
 (defun voxmacs--restore (entries pt mk active)
   "Undo ENTRIES in this buffer and put point and mark back."
