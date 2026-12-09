@@ -43,12 +43,25 @@ C-g would not quit it, so this queues an event."
     (minibuffer-with-setup-hook (lambda () (insert name))
       (call-interactively #'execute-extended-command))))
 
+(defvar voxmacs-loop-call-function nil
+  "Function called when `voxmacs-loop-call' queues a call, or nil.  It
+returns nil, or a function the call calls once it ran, with the error it
+signaled or nil.")
+
 (defun voxmacs-loop-call (fn)
   "Call FN from the command loop, as a command, so that it may prompt
 and C-g quits it.  FN sees the command before the voice command as
 `last-command'."
-  (let ((previous last-command))
-    (voxmacs-loop-next (list 'voxmacs-call (lambda () (setq last-command previous) (funcall fn))))))
+  (let ((previous last-command)
+        (done (and voxmacs-loop-call-function (funcall voxmacs-loop-call-function))))
+    (voxmacs-loop-next
+     (list 'voxmacs-call
+           (lambda ()
+             (setq last-command previous)
+             (condition-case err
+                 (prog1 (funcall fn) (when done (funcall done nil)))
+               (t (when done (funcall done err))
+                  (signal (car err) (cdr err)))))))))
 
 (defvar voxmacs-loop-refused-function #'ignore
   "Called when a function `voxmacs-loop-call' queued signals.  A

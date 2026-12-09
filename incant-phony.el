@@ -12,7 +12,7 @@
 ;; Emacs sends the helper, and `voxmacs-phony-write' writes it to the
 ;; file the Go tests, the bake-off and `testaudio' read.
 ;;
-;; A vocabulary part (awake, code-scopes, dictation, asleep) is a
+;; A vocabulary part (awake, code-scopes, dictation) is a
 ;; pseudo-mode, `voxmacs-vocabulary-PART': its templates are
 ;; interactive under it.  A rule that differs between parts has a
 ;; version per part, each contributing to an open rule of its name and
@@ -39,7 +39,8 @@
 
 (defvar voxmacs-phony--data nil
   "Plist of the vocabulary's settings that are not rules: :version,
-:parts, :letters, :ordinals, :numbers, :drop, :chain, :mixes, :wake,
+:parts, :letters, :ordinals, :numbers, :drop, :sleep (the base's sleep
+words), :chain, :mixes, :wake,
 :text (the meaning of free words) and :code, the vocabularies a code
 buffer is heard with awake and mixed, as (AWAKE . MIXED).")
 
@@ -347,6 +348,7 @@ alist in the order the file has its keys."
       (ordinals . ,(voxmacs-phony-data :ordinals))
       (numbers . ,(voxmacs-phony-data :numbers))
       (drop . ,(voxmacs-phony-data :drop))
+      (sleep . ,(voxmacs-phony-data :sleep))
       (chain . ,(let ((chain (voxmacs-phony-data :chain)))
                   `((separator . ,(plist-get chain :separator))
                     (ender . ,(plist-get chain :ender))
