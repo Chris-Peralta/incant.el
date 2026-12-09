@@ -308,104 +308,6 @@ from COUNT or 0, and COST the cost PARSER gave it."
 to, counted."
   (voxmacs-compat--counted (phony-parser--map #'cadr (phony-parser--parser wrapper))))
 
-(defun voxmacs-compat--alternative (parsers)
-  "`phony-parser--alternative' of PARSERS, stepping only those that may
-take the token."
-  (let ((parsers (seq-remove #'phony-parser--empty-p parsers)))
-    (if (cdr parsers)
-        (phony-parser--make
-         :parses-function (lambda () (seq-mapcat #'phony-parser--parses parsers))
-         :step-function
-         (lambda (item)
-           (let ((token (funcall phony-parser--literal-normalizer item)))
-             (voxmacs-compat--alternative
-              (seq-keep (lambda (parser)
-                          (let ((wants (phony-parser--wants parser)))
-                            (when (or (memq phony-parser--wants-any-token wants) (member token wants))
-                              (phony-parser--step parser item))))
-                        parsers))))
-         :wants-function (lambda () (seq-mapcat #'phony-parser--wants parsers)))
-      (or (car parsers) (phony-parser--empty)))))
-
-(defun voxmacs-compat--chain (wrappers follows beginners enders)
-  "A parser of commands of WRAPPERS in the order FOLLOWS allows.  One of
-BEGINNERS may come first and one of ENDERS last, where FOLLOWS allows."
-  (let* ((entries (lambda (ws) (mapcar (lambda (w) (cons (voxmacs-compat--wrapped w) (voxmacs-compat--command w))) ws)))
-         (parsers (funcall entries wrappers))
-         (enders (funcall entries enders))
-         (after (make-hash-table :test #'eq))
-         (allowed (lambda (previous entries)
-                    (seq-filter (lambda (entry) (funcall follows previous (car entry))) entries)))
-         (then (lambda (entries continue)
-                 (mapcar (pcase-lambda (`(,name . ,parser))
-                           (phony-parser--bind
-                            parser
-                            (lambda (ast) (phony-parser--map (lambda (tail) (cons ast tail)) (funcall continue name)))))
-                         entries))))
-    (cl-labels ((commands-after (previous)
-                  (with-memoization (gethash previous after)
-                    (voxmacs-compat--alternative
-                     (append
-                      (and (or (null previous) (funcall follows previous nil))
-                           (list (phony-parser--return nil)))
-                      (funcall then (funcall allowed previous enders) (lambda (_) (phony-parser--return nil)))
-                      (funcall then (funcall allowed previous parsers) #'commands-after))))))
-      (voxmacs-compat--alternative
-       (cons (commands-after nil)
-             (funcall then (funcall allowed nil (funcall entries beginners)) #'commands-after))))))
-
-(defun voxmacs-compat--broken-p (rule)
-  "Whether RULE names a rule that is not defined, or is an interface
-without a provider."
-  (cl-typecase rule
-    (phony--procedure-rule (not (seq-every-p #'phony--resolved (phony--product-references rule))))
-    (phony--interface-rule (not (phony--interface-resolved-provider rule)))))
-
-(defun voxmacs-compat--unparsable (grammar)
-  "A table of the rules of GRAMMAR that are `unparsable': they may match
-themselves, are broken (`voxmacs-compat--broken-p'), or may match a rule
-that is.  phony refuses to export them, and no parser can be built for
-them."
-  (let ((state (make-hash-table :test #'eq)))
-    (named-let visit ((rule nil) (products (phony--get-rules grammar)))
-      (let ((unparsable nil))
-        (dolist (product products)
-          (when (pcase (gethash product state)
-                  ((or 'visiting 'unparsable) t)
-                  ('nil (puthash product 'visiting state)
-                        (eq 'unparsable
-                            (puthash product
-                                     (if (or (voxmacs-compat--broken-p product)
-                                             (visit product (phony--products product)))
-                                         'unparsable 'done)
-                                     state))))
-            (setq unparsable t)))
-        (and rule unparsable)))
-    state))
-
-(defun voxmacs-compat--utterance (grammar follows)
-  "A parser of an utterance of GRAMMAR's commands chained as FOLLOWS
-allows, with phony's anchors.  Unparsable rules are left out."
-  (let* ((unparsable (voxmacs-compat--unparsable grammar))
-         (groups (seq-group-by (lambda (rule)
-                                 (cons (phony--procedure-rule-anchor-beginning-p rule)
-                                       (phony--procedure-rule-anchor-end-p rule)))
-                               (seq-filter (lambda (rule) (and (phony--procedure-rule-p rule) (phony--interactive-p rule)
-                                                               (not (eq (gethash rule unparsable) 'unparsable))))
-                                           (phony--get-rules grammar))))
-         (group (lambda (anchors) (alist-get anchors groups nil nil #'equal))))
-    (phony-parser--alternative
-     (list (phony-parser--map
-            #'list (voxmacs-compat--alternative (mapcar #'voxmacs-compat--command (funcall group '(t . t)))))
-           (voxmacs-compat--chain (funcall group '(nil . nil)) follows
-                                  (funcall group '(t . nil)) (funcall group '(nil . t)))))))
-
-(defvar voxmacs-compat--parsers (make-hash-table :test #'eq :weakness 'key)
-  "Table from grammars to alists from follows functions to parsers,
-newest first.")
-
-(defun voxmacs-compat--any (_previous _next) t)
-
 (defvar voxmacs-compat--watched (make-hash-table :test #'eq :weakness 'key)
   "Table from grammars to (DICTIONARIES . RULES): their reachable
 dictionaries, and the reachable rules that are not always active.")
@@ -436,26 +338,14 @@ reaches, so dictionary parsers built for one are not used for the other."
           (mapcar #'phony--dictionary-generation dictionaries)
           (mapcar (lambda (rule) (and (phony--rule-active-p rule) t)) rules))))
 
-(defun voxmacs-compat--rank< (a b)
-  "Whether the list of numbers A comes before B, a prefix first."
-  (while (and a b (= (car a) (car b)))
-    (setq a (cdr a) b (cdr b)))
-  (if (and a b) (< (car a) (car b)) (and b t)))
-
-(defun voxmacs-compat-parse (text grammar &optional follows normalize)
-  "Every parse of TEXT in GRAMMAR, lowest cost first, then commands of
-rules defined first.  FOLLOWS, called with the names of two rules,
-PREVIOUS (nil at the start) and NEXT (nil at the end), says whether a
-command of NEXT may follow one of PREVIOUS; it is kept with the parser,
-so its answers must not change.  NORMALIZE, by default `identity',
-normalizes words before comparing.  A parse is (COMMANDS . COST), the
-cost the words taken as free text, each command (AST WORDS COST): its
-AST, the words of TEXT it took and its share of the cost."
-  (let ((follows (or follows #'voxmacs-compat--any))
-        (normalize (or normalize #'identity))
-        (words (string-split text)))
-    (let ((phony-parser--literal-normalizer normalize)
-          (phony-parser--literal-normalizer-generation (voxmacs-compat--normalizer-generation normalize)))
+(defun voxmacs-compat-parse-rule (words rule grammar &optional normalize)
+  "The AST of the cheapest parse of WORDS, a list, as a command of the
+interactive RULE of GRAMMAR alone, or nil.  NORMALIZE, by default
+`identity', normalizes words before comparing."
+  (when-let* ((wrapper (voxmacs-compat--wrapper rule grammar)))
+    (let* ((normalize (or normalize #'identity))
+           (phony-parser--literal-normalizer normalize)
+           (phony-parser--literal-normalizer-generation (voxmacs-compat--normalizer-generation normalize)))
       ;; phony's parses and wants caches, the rule-active guards among
       ;; them, last a generation; phony's own parse starts a new one.
       (let ((environment (voxmacs-compat--environment grammar)))
@@ -464,29 +354,19 @@ AST, the words of TEXT it took and its share of the cost."
           (cl-incf phony-parser--current-generation)
           (setf (nth 2 environment) phony-parser--current-generation)
           (setq voxmacs-compat--environment environment)))
-      (voxmacs-compat--parse words grammar follows))))
+      (let (best)
+        (pcase-dolist (`((,ast ,_ ,_) . ,cost) (phony-parser--parse (voxmacs-compat--command wrapper) words))
+          (when (or (null best) (< cost (cdr best)))
+            (setq best (cons ast cost))))
+        (car best)))))
 
-(defun voxmacs-compat--parse (words grammar follows)
-  "The parses of WORDS for `voxmacs-compat-parse'."
-  (let* ((cached (gethash grammar voxmacs-compat--parsers))
-         (parser (or (alist-get follows cached)
-                     (let ((parser (voxmacs-compat--utterance grammar follows)))
-                       (puthash grammar (cons (cons follows parser) (seq-take cached 3))
-                                voxmacs-compat--parsers)
-                       parser)))
-         (order (cdr (voxmacs-compat--names grammar)))
-         (parses (mapcar (pcase-lambda (`(,commands . ,cost))
-                           (let ((rest words))
-                             (cons (mapcar (pcase-lambda (`(,ast ,count ,command-cost))
-                                             (prog1 (list ast (take count rest) command-cost)
-                                               (setq rest (nthcdr count rest))))
-                                           commands)
-                                   cost)))
-                         (phony-parser--parse parser words)))
-         (rank (lambda (parse)
-                 (cons (cdr parse) (mapcar (lambda (command) (gethash (car-safe (car command)) order 0))
-                                           (car parse))))))
-    (sort parses (lambda (a b) (voxmacs-compat--rank< (funcall rank a) (funcall rank b))))))
+(defun voxmacs-compat-rule-anchors (name grammar)
+  "Where rule NAME may be said in a chain: (BEGINNING . END), each
+non-nil when it is anchored there."
+  (let ((rule (voxmacs-compat--rule name grammar)))
+    (and (phony--procedure-rule-p rule)
+         (cons (phony--procedure-rule-anchor-beginning-p rule)
+               (phony--procedure-rule-anchor-end-p rule)))))
 
 ;;;;; The voxmacs engine
 

@@ -20,9 +20,10 @@
 ;; the vocabularies where that part's version wins.
 ;;
 ;; Each rule and template binds every element of its pattern and
-;; evaluates to its bindings: what the grammar's meanings read, as
-;; `voxmacs-grammar-parse' has them.  The words each command took come
-;; from the parse.
+;; evaluates to its bindings, as the target reader reads them, so a
+;; user's rule that says a target gets it as voxmacs reads one.  The
+;; helper parses what is said; phony parses only a user's rule, from
+;; the words the helper gives it.
 ;;
 ;; A renamable literal is a dictionary of one entry, which
 ;; `voxmacs-grammar' fills with the literal as said now.
@@ -489,8 +490,9 @@ as `voxmacs-phony--user-text' has them, or throw why none can."
 
 (defun voxmacs-phony--user-command (name grammar exported)
   "The user's rule NAME of GRAMMAR as (:templates TEMPLATES :rules RULES
-:dictionaries DICTIONARIES), or (:unsayable REASON).  EXPORTED is as for
-`voxmacs-phony--user-text'."
+:dictionaries DICTIONARIES :anchors ANCHORS), or (:unsayable REASON).
+ANCHORS are as `voxmacs-compat-rule-anchors' gives them.  EXPORTED is as
+for `voxmacs-phony--user-text'."
   (let* ((needs (list nil))
          (templates (catch 'unsayable
                       (mapcar (lambda (p) (voxmacs-phony--user-text p grammar exported needs))
@@ -499,7 +501,8 @@ as `voxmacs-phony--user-text' has them, or throw why none can."
      ((stringp templates) (list :unsayable templates))
      (t (list :templates (delete-dups templates)
               :rules (reverse (delete-dups (car needs)))
-              :dictionaries (reverse (delete-dups (cdr needs))))))))
+              :dictionaries (reverse (delete-dups (cdr needs)))
+              :anchors (voxmacs-compat-rule-anchors name grammar))))))
 
 (defun voxmacs-phony-user-rules (grammar)
   "The interactive procedure rules of GRAMMAR outside voxmacs, as an alist
