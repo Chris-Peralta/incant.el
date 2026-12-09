@@ -4,10 +4,12 @@
 
 ;;; Commentary:
 
-;; `voxmacs-install-helper' fetches this platform's release archive (the
-;; helper, its libraries and models), checks it against the release's
+;; `voxmacs-install-helper' fetches this platform's release archive
+;; (incant and its libraries), checks it against the release's
 ;; SHA256SUMS and unpacks it into `user-emacs-directory'.  Uses curl, tar
-;; and sha256sum or shasum, which Linux and macOS have.
+;; and sha256sum or shasum, which Linux and macOS have.  Then
+;; `voxmacs-setup-models' has incant download its models, each checked
+;; against a SHA-256 pinned in incant, and approve this Emacs.
 
 ;;; Code:
 
@@ -22,8 +24,6 @@ v<version> holds the matching helper.")
   "Where `voxmacs-install-helper' downloads from, ending in a slash."
   :type 'string
   :group 'voxmacs)
-
-(defconst voxmacs--dictation-archive "voxmacs-dictation-model.tar.gz")
 
 (defconst voxmacs--released-platforms '("linux-x86_64" "darwin-arm64" "darwin-x86_64"))
 
@@ -100,23 +100,56 @@ unless every archive matches SHA256SUMS."
 
 ;;;###autoload
 (defun voxmacs-install-helper (dictation)
-  "Download the helper and its models for this platform.
+  "Download incant for this platform, then its models.
 With DICTATION, also the optional dictation model: 470 MB to download
 and 1 GB of memory while listening."
   (interactive (progn (voxmacs--platform)
                       (list (y-or-n-p "Also download the dictation model (470 MB, uses 1 GB of memory)? "))))
-  (let ((archives (cons (format "voxmacs-helper-%s.tar.gz" (voxmacs--platform))
-                        (when dictation (list voxmacs--dictation-archive))))
-        (installed (locate-user-emacs-file "voxmacs-helper/voiced")))
+  (let ((installed (locate-user-emacs-file (concat "voxmacs-helper/" voxmacs--helper-file))))
     (voxmacs--install
-     archives user-emacs-directory
+     (list (format "voxmacs-helper-%s.tar.gz" (voxmacs--platform))) user-emacs-directory
      (lambda (err)
        (if err
            (message "voxmacs: install failed: %s" err)
          (unless (file-executable-p voxmacs-helper-program)
            (setq voxmacs-helper-program installed))
-         (message "voxmacs: helper installed in %s; M-x voxmacs-on to start"
-                  (file-name-directory installed)))))))
+         (voxmacs-setup-models dictation))))))
+
+(defun voxmacs--emacs-executable ()
+  "The executable this Emacs runs, which Incant approves: on Linux the
+one the OS names, as Incant reads it, not a wrapper script that ran it."
+  (let ((exe (format "/proc/%d/exe" (emacs-pid))))
+    (if (file-symlink-p exe)
+        (string-remove-suffix " (deleted)" (file-symlink-p exe))
+      (file-truename (expand-file-name invocation-name invocation-directory)))))
+
+;;;###autoload
+(defun voxmacs-setup-models (&optional dictation callback)
+  "Have incant download the models it needs and approve this Emacs.
+With DICTATION, also the dictation model.  Progress shows in the echo
+area.  CALLBACK, if given, gets nil once done, or an error string."
+  (interactive (list (y-or-n-p "Also download the dictation model (470 MB, uses 1 GB of memory)? ")))
+  (unless (file-executable-p voxmacs-helper-program)
+    (user-error "voxmacs: incant is not at %s; M-x voxmacs-install-helper downloads it" voxmacs-helper-program))
+  (let ((buf (generate-new-buffer " *voxmacs-setup*")))
+    (make-process
+     :name "incant-setup" :buffer buf :noquery t :connection-type 'pipe
+     :command `(,voxmacs-helper-program "setup" "-allow" ,(voxmacs--emacs-executable)
+                                        ,@(when dictation '("-dictation")))
+     :filter (lambda (proc chunk)
+               (voxmacs--lines proc chunk
+                               (lambda (line)
+                                 (with-current-buffer buf (insert line "\n"))
+                                 (message "voxmacs: incant setup: %s" line))))
+     :sentinel (lambda (proc _)
+                 (unless (process-live-p proc)
+                   (let ((ok (eql (process-exit-status proc) 0))
+                         (out (with-current-buffer buf (string-trim (buffer-string)))))
+                     (kill-buffer buf)
+                     (if ok
+                         (message "voxmacs: Incant is set up; M-x voxmacs-on to start")
+                       (message "voxmacs: incant setup failed: %s" out))
+                     (when callback (funcall callback (unless ok out)))))))))
 
 (provide 'voxmacs-install)
 ;;; voxmacs-install.el ends here
