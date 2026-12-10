@@ -70,7 +70,7 @@ or with ON nil no longer."
 (require 'phony-serialize-syntax)
 
 (unless (fboundp 'phony--backend-sync-grammar)
-  (error "voxmacs needs phony's develop branch at 5e47b93 or later"))
+  (error "voxmacs needs phony 4.2.0 or later"))
 
 (defun voxmacs-compat-provider-module (module)
   "The module the interfaces of MODULE find providers in, or nil."
