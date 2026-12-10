@@ -33,15 +33,24 @@ out of keyboard macros, which record the voice command itself."
 (defun voxmacs-loop-prompt (command)
   "Open M-x with COMMAND filled in, from the command loop.
 A minibuffer opened while a command runs would block further input and
-C-g would not quit it, so this queues an event."
-  (voxmacs-loop-next (list 'voxmacs-run command)))
+C-g would not quit it, so this queues an event.  The voice command is
+done once COMMAND has run, or refused when the prompt is quit."
+  (let ((done (and voxmacs-loop-call-function (funcall voxmacs-loop-call-function))))
+    (voxmacs-loop-next `(voxmacs-run ,command ,@(when done (list done))))))
 
 (defun voxmacs-loop--read (event)
-  "Run M-x with the command carried by EVENT filled in."
+  "Run M-x with the command carried by EVENT filled in, then call the
+function EVENT carries after it, if any, with the error it signaled or
+nil."
   (interactive "e")
-  (let ((name (symbol-name (cadr event))))
-    (minibuffer-with-setup-hook (lambda () (insert name))
-      (call-interactively #'execute-extended-command))))
+  (let ((name (symbol-name (cadr event)))
+        (done (nth 2 event)))
+    (condition-case err
+        (prog1 (minibuffer-with-setup-hook (lambda () (insert name))
+                 (call-interactively #'execute-extended-command))
+          (when done (funcall done nil)))
+      (t (when done (funcall done err))
+         (signal (car err) (cdr err))))))
 
 (defvar voxmacs-loop-call-function nil
   "Function called when `voxmacs-loop-call' queues a call, or nil.  It
