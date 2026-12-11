@@ -262,7 +262,15 @@ what repeats when it is more than one word or name."
 
 (defun voxmacs-phony--rule-name (prefix alternatives)
   "The name, starting with PREFIX, of a rule made for ALTERNATIVES."
-  (concat prefix (substring (secure-hash 'sha1 (string-join alternatives "|")) 0 8)))
+  (concat prefix (substring (secure-hash 'sha1 (string-join alternatives "|")) 0 16)))
+
+(defun voxmacs-phony--made-rules (made)
+  "MADE, rules as (NAME . ALTERNATIVES) newest first, oldest first and
+once each.  Two alternative groups named alike are an error."
+  (let ((rules (reverse (delete-dups made))))
+    (when-let* ((clash (seq-find (lambda (r) (assoc (car r) (cdr (member r rules)))) rules)))
+      (error "voxmacs: two alternative groups share the rule name %s" (car clash)))
+    rules))
 
 (defun voxmacs-phony--top (pattern)
   "PATTERN's alternatives when it is one (| ...), else PATTERN alone."
@@ -322,7 +330,7 @@ list of its templates."
                             (seq-filter (lambda (r) (eq (plist-get (cdr r) :part) part)) rules))))
     (list part
           (append own (mapcar (pcase-lambda (`(,name . ,alternatives)) (cons name (vconcat alternatives)))
-                              (reverse (delete-dups (car made)))))
+                              (voxmacs-phony--made-rules (car made))))
           templates)))
 
 (defun voxmacs-phony-vocabulary (grammar)
@@ -502,7 +510,7 @@ for `voxmacs-phony--user-text'."
     (cond
      ((stringp templates) (list :unsayable templates))
      (t (list :templates (delete-dups templates)
-              :rules (reverse (delete-dups (car needs)))
+              :rules (voxmacs-phony--made-rules (car needs))
               :dictionaries (reverse (delete-dups (cdr needs)))
               :anchors (voxmacs-compat-rule-anchors name grammar))))))
 
