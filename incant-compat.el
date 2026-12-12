@@ -4,60 +4,13 @@
 
 ;;; Commentary:
 
-;; Every use of a private function or variable of hatty, cursorfree,
-;; multiple-cursors or phony goes through here, so a dependency update that
-;; changes one touches only this file.
+;; Every use of a private function or variable of phony goes through
+;; here, so a phony update that changes one touches only this file.
+;; `voxmacs-compat-edit.el' does the same for the editing packages.
 
 ;;; Code:
 
-(require 'hatty)
-(require 'cursorfree-core)
-(require 'multiple-cursors)
 (require 'phony)
-
-;;;; hatty
-
-(defun voxmacs-compat-hats (&optional buffer)
-  "The hats in BUFFER, or the current buffer."
-  (copy-sequence (buffer-local-value 'hatty--hats (or buffer (current-buffer)))))
-
-(defalias 'voxmacs-compat-hat-marker #'hatty--hat-marker)
-(defalias 'voxmacs-compat-hat-color #'hatty--hat-color)
-(defalias 'voxmacs-compat-hat-shape #'hatty--hat-shape)
-(defalias 'voxmacs-compat-hat-character #'hatty--hat-character)
-(defalias 'voxmacs-compat-hat-token-region #'hatty--hat-token-region)
-
-;;;; cursorfree
-
-(defun voxmacs-compat-parallel-targets (target)
-  "The targets of TARGET when it is parallel, else nil."
-  (and (cursorfree--parallel-p target) (cursorfree--parallel-targets target)))
-
-(defun voxmacs-compat-parallel (targets)
-  (make-cursorfree--parallel :targets targets))
-
-;;;; multiple-cursors
-
-(defun voxmacs-compat-fake-cursors ()
-  "Each fake cursor as (POINT MARK MARK-ACTIVE)."
-  (mapcar (lambda (c)
-            (list (marker-position (overlay-get c 'point)) (marker-position (overlay-get c 'mark))
-                  (overlay-get c 'mark-active)))
-          (mc/all-fake-cursors)))
-
-(defun voxmacs-compat-remove-fake-cursors (beg end)
-  "Remove the fake cursors from BEG to END."
-  (dolist (c (mc/all-fake-cursors))
-    (when (<= beg (overlay-get c 'point) end)
-      (mc/remove-fake-cursor c))))
-
-(defun voxmacs-compat-run-once (commands on)
-  "Have multiple-cursors run COMMANDS once rather than at each cursor,
-or with ON nil no longer."
-  (dolist (command commands)
-    (if on
-        (add-to-list 'mc--default-cmds-to-run-once command)
-      (setq mc--default-cmds-to-run-once (delq command mc--default-cmds-to-run-once)))))
 
 ;;;; phony
 
@@ -116,12 +69,12 @@ phony's table of rules reuses a removed rule's place.")
   "Incremented whenever voxmacs defines a rule, and whenever phony gives
 the voxmacs engine a changed grammar, which may redefine one.")
 
-(defun voxmacs-compat-define (name properties &optional module)
+(defun voxmacs-compat-define (name properties module)
   "Record that voxmacs defines the rule NAME with PROPERTIES, a plist, in
-MODULE, by default `voxmacs'."
+MODULE."
   (voxmacs-compat--place-name name)
   (cl-incf voxmacs-compat-definitions-tick)
-  (puthash name (cons (or module 'voxmacs) properties) voxmacs-compat--properties))
+  (puthash name (cons module properties) voxmacs-compat--properties))
 
 (defun voxmacs-compat--place (rule grammar)
   "Place RULE, added to GRAMMAR, after the rules defined before it."
@@ -452,12 +405,15 @@ non-nil when it is anchored there."
 (defvar voxmacs-compat--active nil
   "The user's rules that could be said alone when last synced.")
 
-(defun voxmacs-compat--active (rules)
-  "The names of the user's rules among the interactive wrappers RULES."
+(defun voxmacs-compat--active (rules grammar)
+  "The names of the user's rules among the interactive wrappers RULES of
+GRAMMAR."
   (seq-keep (lambda (rule)
-              (and (phony--rule-generated-p rule) (phony--procedure-rule-p rule)
-                   (not (eq (phony--rule-module rule) 'voxmacs))
-                   (voxmacs-compat--wrapped rule)))
+              (and-let* (((phony--rule-generated-p rule))
+                         ((phony--procedure-rule-p rule))
+                         (name (voxmacs-compat--wrapped rule))
+                         ((not (voxmacs-compat-defined-p name grammar))))
+                name))
             rules))
 
 (cl-defmethod phony--backend-sync-grammar ((_engine (eql 'voxmacs)) grammar)
@@ -467,7 +423,8 @@ non-nil when it is anchored there."
         voxmacs-compat--active (voxmacs-compat--active
                                 (seq-filter (lambda (rule) (and (phony--rule-active-p rule)
                                                                 (phony--rule-reachable-p rule)))
-                                            (phony--get-rules grammar))))
+                                            (phony--get-rules grammar))
+                                grammar))
   (voxmacs-grammar-sync-user grammar t))
 
 (cl-defmethod phony--backend-sync-dictionaries ((_engine (eql 'voxmacs)) _dictionaries)
@@ -479,10 +436,11 @@ these before it has the grammar it last gave the engine."
 (cl-defmethod phony--backend-sync-active-rules ((_engine (eql 'voxmacs)) rules)
   "Say the user's rules that are interactive now, when that changed:
 phony calls this whenever Emacs is idle."
-  (let ((active (voxmacs-compat--active rules)))
-    (when (and voxmacs-compat--engine-grammar (not (equal active voxmacs-compat--active)))
-      (setq voxmacs-compat--active active)
-      (voxmacs-grammar-sync-user voxmacs-compat--engine-grammar))))
+  (when-let* ((grammar voxmacs-compat--engine-grammar))
+    (let ((active (voxmacs-compat--active rules grammar)))
+      (unless (equal active voxmacs-compat--active)
+        (setq voxmacs-compat--active active)
+        (voxmacs-grammar-sync-user grammar)))))
 
 (provide 'voxmacs-compat)
 ;;; voxmacs-compat.el ends here

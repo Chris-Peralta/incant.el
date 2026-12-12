@@ -11,8 +11,6 @@
 
 ;;; Code:
 
-(require 'voxmacs-compat)
-
 (defvar voxmacs-loop--queued nil
   "While a voice command runs from the command loop, the number of events
 it has queued; nil otherwise.")
@@ -92,12 +90,21 @@ string it returns is added to the message of a `user-error'.")
   "<voxmacs-call>" #'voxmacs-loop--call
   "<voxmacs-run>" #'voxmacs-loop--read)
 
+(defvar voxmacs-loop-command-functions nil
+  "Functions called with (COMMANDS ON): COMMANDS run the events of voice
+commands while ON, and no longer with ON nil.  multiple-cursors, for one,
+runs them once rather than at each cursor.")
+
 (define-minor-mode voxmacs-loop--events-mode
   "Run the events voice commands queue for the command loop."
   :global t :group 'voxmacs :keymap voxmacs-loop--events-map
+  (run-hook-with-args 'voxmacs-loop-command-functions (voxmacs-loop-commands) voxmacs-loop--events-mode))
+
+(defun voxmacs-loop-commands ()
+  "The commands that run the events of voice commands."
   (let ((commands (list 'voxmacs-voice-command 'voxmacs-loop--call 'voxmacs-loop--read)))
     (mapatoms (lambda (s) (when (get s 'voxmacs-name) (push s commands))))
-    (voxmacs-compat-run-once commands voxmacs-loop--events-mode)))
+    commands))
 
 (defun voxmacs-loop--events ()
   (unless voxmacs-loop--events-mode (voxmacs-loop--events-mode 1)))

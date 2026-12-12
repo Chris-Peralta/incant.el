@@ -4,10 +4,10 @@
 
 ;;; Commentary:
 
-;; voxmacs defines its grammar with phony: each slot is a dictionary,
-;; each rule and template a procedure rule, in the `voxmacs' module.
-;; `voxmacs-vocabulary.el' holds the definitions, written with the
-;; macros here, which keep voxmacs's properties of each rule in
+;; A command set defines its grammar with phony: each slot is a
+;; dictionary, each rule and template a procedure rule, in the module
+;; `voxmacs-vocabulary-data' names.  Its definitions are written with
+;; the macros here, which keep voxmacs's properties of each rule in
 ;; `voxmacs-compat'.  `voxmacs-phony-vocabulary' builds the vocabulary
 ;; Emacs sends the helper, and `voxmacs-phony-write' writes it to the
 ;; file the Go tests, the bake-off and `testaudio' read.
@@ -48,31 +48,54 @@
 (require 'phony)
 (require 'voxmacs-compat)
 
-(phony-define-module voxmacs)
-
 (defvar voxmacs-phony--data nil
   "Plist of the vocabulary's settings that are not rules: :version,
 :parts, :letters, :ordinals, :numbers, :drop, :sleep (the base's sleep
-words), :chain, :mixes, :wake,
-:text (the meaning of free words) and :code, the vocabularies a code
-buffer is heard with awake and mixed, as (AWAKE . MIXED).")
+words), :chain, :mixes, :wake and :text (the meaning of free words).")
+
+(eval-and-compile
+  (defvar voxmacs-phony--set nil
+    "(PREFIX . MODULE) of the command set whose definitions follow: the
+prefix of its phony rules' names, a string, and the phony module they
+are in.  `voxmacs-vocabulary-data' sets it.")
+
+  (defun voxmacs-phony--prefix ()
+    (or (car voxmacs-phony--set)
+        (error "voxmacs: no command set; `voxmacs-vocabulary-data' names one first")))
+
+  (defun voxmacs-phony-module ()
+    "The phony module of the command set's definitions."
+    (or (cdr voxmacs-phony--set)
+        (error "voxmacs: no command set; `voxmacs-vocabulary-data' names one first"))))
+
+(defun voxmacs-phony-modules ()
+  "The command set's phony modules: none before one is named."
+  (and voxmacs-phony--set (list (voxmacs-phony-module))))
 
 (defmacro voxmacs-vocabulary-data (&rest plist)
-  "Set the vocabulary's settings that are not rules to PLIST.
-See `voxmacs-phony--data'.  The chain's separator and ender become
-commands of their own, under `voxmacs-chain', which only the parse
-uses: a chain is commands, separators and enders in an order
+  "Set the vocabulary's settings that are not rules to PLIST, and name the
+command set the definitions that follow are of: its phony module,
+:module, and the prefix of its rules' names, :prefix, a string.  See
+`voxmacs-phony--data' for the rest.  The chain's separator and ender
+become commands of their own, under `voxmacs-chain', which only the
+parse uses: a chain is commands, separators and enders in an order
 `voxmacs-grammar' allows."
-  (let ((chain (plist-get plist :chain)))
+  (let* ((chain (plist-get plist :chain))
+         (module (or (plist-get plist :module) (error "voxmacs-vocabulary-data: no :module")))
+         (prefix (or (plist-get plist :prefix) (error "voxmacs-vocabulary-data: no :prefix")))
+         (separator (intern (concat prefix "chain/separator")))
+         (ender (intern (concat prefix "chain/ender"))))
     `(progn
+       (eval-and-compile (setq voxmacs-phony--set '(,prefix . ,module)))
+       (phony-define-module ,module)
        (setq voxmacs-phony--data ',plist)
-       (voxmacs-compat-define 'voxmacs-chain/separator nil)
-       (phony-defun voxmacs-chain/separator ,(plist-get chain :separator)
-         :module voxmacs :interactive (voxmacs-chain)
+       (voxmacs-compat-define ',separator nil ',module)
+       (phony-defun ,separator ,(plist-get chain :separator)
+         :module ,module :interactive (voxmacs-chain)
          nil)
-       (voxmacs-compat-define 'voxmacs-chain/ender nil)
-       (phony-defun voxmacs-chain/ender ,(plist-get chain :ender)
-         :module voxmacs :interactive (voxmacs-chain)
+       (voxmacs-compat-define ',ender nil ',module)
+       (phony-defun ,ender ,(plist-get chain :ender)
+         :module ,module :interactive (voxmacs-chain)
          nil))))
 
 (defun voxmacs-phony-data (key)
@@ -82,11 +105,11 @@ uses: a chain is commands, separators and enders in an order
 (eval-and-compile
   (defun voxmacs-phony-symbol (name)
     "The phony rule for the slot or rule NAME, a string or symbol."
-    (intern (format "voxmacs-%s" name)))
+    (intern (format "%s%s" (voxmacs-phony--prefix) name)))
 
   (defun voxmacs-phony-literal-symbol (literal)
     "The phony dictionary for the renamable LITERAL, a string."
-    (intern (format "voxmacs-literal/%s" (string-replace " " "-" literal))))
+    (intern (format "%sliteral/%s" (voxmacs-phony--prefix) (string-replace " " "-" literal))))
 
   (defun voxmacs-phony--split (args)
     "Split ARGS into (KEYWORDS . REST): its leading keyword pairs and the rest."
@@ -131,9 +154,9 @@ arguments."
                        (when (eq kind :literal)
                          (let ((symbol (voxmacs-phony-literal-symbol literal)))
                            `(unless (voxmacs-compat-rule-property ',symbol :literal)
-                              (voxmacs-compat-define ',symbol '(:literal ,literal))
+                              (voxmacs-compat-define ',symbol '(:literal ,literal) ',(voxmacs-phony-module))
                               (phony-define-dictionary ,symbol
-                                :module voxmacs
+                                :module ,(voxmacs-phony-module)
                                 (voxmacs-phony--entries '(,literal)))))))
                      (car specs))
          (voxmacs-compat-define ',name ',properties ',module)
@@ -163,15 +186,14 @@ the words.  Keywords give the slot's meanings (see `voxmacs-rule'):
   :action t        its word names the action
   :command STRING  it names the command: STRING, or its word when \"\"
   :field STRING    its word fills the command's field STRING
-  :role STRING     what voxmacs's target reader takes it for, one of
-                   `voxmacs-grammar-roles'
+  :role STRING     what the command set's reader takes it for
   :copy-of SLOT    it has SLOT's words, and is emptied apart from it"
   (declare (indent 1))
   (pcase-let ((`(,keywords . ,words) (voxmacs-phony--split args)))
     `(progn
-       (voxmacs-compat-define ',(voxmacs-phony-symbol name) ',keywords)
+       (voxmacs-compat-define ',(voxmacs-phony-symbol name) ',keywords ',(voxmacs-phony-module))
        (phony-define-dictionary ,(voxmacs-phony-symbol name)
-         :module voxmacs
+         :module ,(voxmacs-phony-module)
          ,(if-let* ((original (plist-get keywords :copy-of)))
               `(phony-dictionary-alist ',(voxmacs-phony-symbol original))
             `(voxmacs-phony--entries ',words))))))
@@ -189,13 +211,13 @@ ALTERNATIVES...).  Keywords give its meanings:
   :role STRING     as for `voxmacs-slot'
   :versioned t     each part has its own version of NAME, the first part
                    of a vocabulary winning
-  :module MODULE   the phony module it is in, by default `voxmacs'.
+  :module MODULE   the phony module it is in, by default the command set's.
                    While MODULE is disabled a versioned rule's version is
                    left out of the export; any other rule is not"
   (declare (indent 2))
   (pcase-let* ((`(,keywords . ,alternatives) (voxmacs-phony--split args))
                (versioned (plist-get keywords :versioned))
-               (module (or (plist-get keywords :module) 'voxmacs))
+               (module (or (plist-get keywords :module) (voxmacs-phony-module)))
                (symbol (voxmacs-phony-symbol name))
                (version (if versioned (intern (format "%s@%s" symbol (car parts))) symbol))
                (properties (cl-loop for (k v) on keywords by #'cddr
@@ -203,8 +225,8 @@ ALTERNATIVES...).  Keywords give its meanings:
     `(progn
        ,@(when versioned
            `((unless (voxmacs-compat-defined-p ',symbol)
-               (voxmacs-compat-define ',symbol nil)
-               (phony-define-open-rule ,symbol :module voxmacs))))
+               (voxmacs-compat-define ',symbol nil ',(voxmacs-phony-module))
+               (phony-define-open-rule ,symbol :module ,(voxmacs-phony-module)))))
        ,(voxmacs-phony--defun
          version
          (if (cdr alternatives)
@@ -239,13 +261,14 @@ ALTERNATIVES...).  Keywords give its meanings:
 a list of elements as for `voxmacs-rule'.  Its strings are renamable
 literals, which name the command when nothing before them does, except
 the plain words listed in the keyword :plain.  The keyword :module names
-its phony module, by default `voxmacs'.  The rule is named
-voxmacs-PART/WORDS, WORDS its pattern's words and names."
+its phony module, by default the command set's.  The rule is named
+PART/WORDS after the command set's prefix, WORDS its pattern's words and
+names."
   (declare (indent 1))
-  (voxmacs-phony--defun (intern (format "voxmacs-%s/%s" part (voxmacs-phony--slug pattern)))
+  (voxmacs-phony--defun (intern (format "%s%s/%s" (voxmacs-phony--prefix) part (voxmacs-phony--slug pattern)))
                         pattern (plist-get keywords :plain)
                         (when-let* ((plain (plist-get keywords :plain))) `(:plain ,plain))
-                        (or (plist-get keywords :module) 'voxmacs)
+                        (or (plist-get keywords :module) (voxmacs-phony-module))
                         `(:interactive (,(voxmacs-phony-part-mode part)))))
 
 ;;;; Export
@@ -255,7 +278,7 @@ voxmacs-PART/WORDS, WORDS its pattern's words and names."
 rule's."
   (if (eq symbol 'phony--builtin-phrase)
       "text"
-    (replace-regexp-in-string "@.*\\'" "" (string-remove-prefix "voxmacs-" (symbol-name symbol)))))
+    (replace-regexp-in-string "@.*\\'" "" (string-remove-prefix (voxmacs-phony--prefix) (symbol-name symbol)))))
 
 (defun voxmacs-phony--literal (symbol grammar)
   "The renamable literal whose dictionary is SYMBOL in GRAMMAR, or nil."
@@ -597,7 +620,7 @@ for `voxmacs-phony--user-text'."
 (defun voxmacs-phony-grammar ()
   "The finalized grammar of the current definitions with the vocabulary's
 module enabled, which its export reads."
-  (voxmacs-compat-grammar '(voxmacs)))
+  (voxmacs-compat-grammar (voxmacs-phony-modules)))
 
 (defun voxmacs-phony-left-out (grammar &optional commands)
   "Warnings of the user's rules of GRAMMAR that voxmacs cannot say.
