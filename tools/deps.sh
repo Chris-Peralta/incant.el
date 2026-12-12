@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches the Elisp dependencies at pinned commits into .deps/ for tests.
+# Fetches voxmacs's Elisp dependencies at pinned commits into .deps/ for tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pin() {
@@ -11,9 +11,6 @@ pin() {
     git -C "$dir" fetch -q origin && git -C "$dir" checkout -q "$rev"
   fi
 }
-pin hatty.el https://github.com/ErikPrantare/hatty.el 65e3548e33e83ed2932733e708ad5f7ae3fe7b8a
-pin cursorfree.el https://github.com/ErikPrantare/cursorfree.el 6029fed944fe99d4eec6660f69483d16ac0307c0
-pin multiple-cursors.el https://github.com/magnars/multiple-cursors.el 6086e34e86cc9c305c693f440e648588335669c9
 pin simulacrum.el https://github.com/ErikPrantare/simulacrum.el 38583c7e16e3099f027f6081441b689e3ec5baac
 pin phony.el https://github.com/ErikPrantare/phony.el 52d11065c66b7606d79459768ac10ed56d7708ad
 # Compiled, as a package manager installs them: phony's parser makes

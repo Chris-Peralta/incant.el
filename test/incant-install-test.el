@@ -1,6 +1,6 @@
 ;;; voxmacs-install-test.el --- Installing the helper from a release -*- lexical-binding: t -*-
 
-(require 'voxmacs-test-helpers)
+(require 'ert)
 (require 'voxmacs-install)
 
 (defmacro voxmacs-test-with-release (sums-fn &rest body)
