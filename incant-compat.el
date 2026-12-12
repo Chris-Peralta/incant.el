@@ -366,9 +366,13 @@ reaches, so dictionary parsers built for one are not used for the other."
 
 (defun voxmacs-compat-parse-rule (words rule grammar &optional normalize)
   "The AST of the cheapest parse of WORDS, a list, as a command of the
-interactive RULE of GRAMMAR alone, or nil.  NORMALIZE, by default
-`identity', normalizes words before comparing."
-  (when-let* ((wrapper (voxmacs-compat--wrapper rule grammar)))
+RULE of GRAMMAR alone, interactive or not, or nil.  NORMALIZE, by
+default `identity', normalizes words before comparing."
+  (when-let* ((parser (if-let* ((wrapper (voxmacs-compat--wrapper rule grammar)))
+                          (voxmacs-compat--command wrapper)
+                        (and-let* ((found (phony--get-rule rule grammar))
+                                   ((phony--procedure-rule-p found)))
+                          (voxmacs-compat--counted (phony-parser--parser found))))))
     (let* ((normalize (or normalize #'identity))
            (phony-parser--literal-normalizer normalize)
            (phony-parser--literal-normalizer-generation (voxmacs-compat--normalizer-generation normalize)))
@@ -381,7 +385,7 @@ interactive RULE of GRAMMAR alone, or nil.  NORMALIZE, by default
           (setf (nth 2 environment) phony-parser--current-generation)
           (setq voxmacs-compat--environment environment)))
       (let (best)
-        (pcase-dolist (`((,ast ,_ ,_) . ,cost) (phony-parser--parse (voxmacs-compat--command wrapper) words))
+        (pcase-dolist (`((,ast ,_ ,_) . ,cost) (phony-parser--parse parser words))
           (when (or (null best) (< cost (cdr best)))
             (setq best (cons ast cost))))
         (car best)))))

@@ -141,11 +141,11 @@ first, what each argument is: (:ref . NAME), (:literal . STRING), (:word
         (`(| . ,rest) `(| ,@(mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) rest)))
         (_ `(seq ,@(mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) pattern))))))
 
-  (defun voxmacs-phony--defun (name pattern plain properties module options)
+  (defun voxmacs-phony--defun (name pattern plain properties module options &optional value)
     "A `phony-defun' of NAME in MODULE matching PATTERN, a list of
-elements, whose value is its bindings.  PLAIN is as for
-`voxmacs-phony--bind'; PROPERTIES are voxmacs's and OPTIONS more keyword
-arguments."
+elements, whose value is its bindings, or VALUE, a function, of them.
+PLAIN is as for `voxmacs-phony--bind'; PROPERTIES are voxmacs's and
+OPTIONS more keyword arguments."
     (let* ((specs (list nil))
            (bound (mapcar (lambda (p) (voxmacs-phony--bind p plain specs)) pattern))
            (args (cl-loop for i below (length (car specs)) collect (intern (format "x%d" i)))))
@@ -163,7 +163,8 @@ arguments."
          (phony-defun ,name ,bound
            :module ,module
            ,@options
-           (voxmacs-phony--bindings ,(vconcat (reverse (car specs))) (list ,@args)))))))
+           ,(let ((bindings `(voxmacs-phony--bindings ,(vconcat (reverse (car specs))) (list ,@args))))
+              (if value `(funcall #',value ,bindings) bindings)))))))
 
 (defun voxmacs-phony--bindings (specs values)
   "The bindings of a match whose arguments, described by SPECS, have
@@ -211,17 +212,35 @@ ALTERNATIVES...).  Keywords give its meanings:
   :role STRING     as for `voxmacs-slot'
   :versioned t     each part has its own version of NAME, the first part
                    of a vocabulary winning
+  :interface t     NAME is a phony interface, which a user's provider
+                   replaces; the alternatives are its default provider,
+                   NAME/default, and are what the vocabulary says
+  :value FUNCTION  the rule's value is FUNCTION of its bindings
   :module MODULE   the phony module it is in, by default the command set's.
                    While MODULE is disabled a versioned rule's version is
                    left out of the export; any other rule is not"
   (declare (indent 2))
   (pcase-let* ((`(,keywords . ,alternatives) (voxmacs-phony--split args))
                (versioned (plist-get keywords :versioned))
+               (interface (plist-get keywords :interface))
                (module (or (plist-get keywords :module) (voxmacs-phony-module)))
                (symbol (voxmacs-phony-symbol name))
                (version (if versioned (intern (format "%s@%s" symbol (car parts))) symbol))
                (properties (cl-loop for (k v) on keywords by #'cddr
-                                    unless (memq k '(:versioned :module)) append (list k v))))
+                                    unless (memq k '(:versioned :module :interface :value)) append (list k v)))
+               (pattern (if (cdr alternatives)
+                            (list (cons '| (mapcar (lambda (a) (if (consp a) a (list a))) alternatives)))
+                          (if (consp (car alternatives)) (car alternatives) alternatives)))
+               (modes `(global ,@(mapcar #'voxmacs-phony-part-mode parts))))
+    (when (and versioned interface)
+      (error "voxmacs: rule %s cannot be both versioned and an interface" name))
+    (if interface
+        (let ((provider (intern (format "%s/default" symbol))))
+          `(progn
+             ,(voxmacs-phony--defun provider pattern t `(:provider-of ,symbol) module
+                                    `(:interactive nil :mode ,modes) (plist-get keywords :value))
+             (voxmacs-compat-define ',symbol '(:provider ,provider ,@properties) ',module)
+             (phony-define-interface ,symbol :module ,module :default ,provider :mode ,modes)))
     `(progn
        ,@(when versioned
            `((unless (voxmacs-compat-defined-p ',symbol)
@@ -229,9 +248,7 @@ ALTERNATIVES...).  Keywords give its meanings:
                (phony-define-open-rule ,symbol :module ,(voxmacs-phony-module)))))
        ,(voxmacs-phony--defun
          version
-         (if (cdr alternatives)
-             (list (cons '| (mapcar (lambda (a) (if (consp a) a (list a))) alternatives)))
-           (if (consp (car alternatives)) (car alternatives) alternatives))
+         pattern
          t
          properties
          module
@@ -239,7 +256,8 @@ ALTERNATIVES...).  Keywords give its meanings:
            ,@(if versioned
                  `(:contributes-to ,symbol :mode (,version))
                ;; Always active, as phony's own rules: the parts are only read.
-               `(:mode (global ,@(mapcar #'voxmacs-phony-part-mode parts)))))))))
+               `(:mode ,modes)))
+         (plist-get keywords :value))))))
 
 (eval-and-compile
   (defun voxmacs-phony-part-mode (part)
@@ -346,10 +364,11 @@ The rules it makes are pushed onto the car of MADE, as (NAME
                            (format "<%s>" name)))))
 
 (defun voxmacs-phony--alternatives (name grammar &optional made)
-  "Rule NAME's alternatives in GRAMMAR, as template text, MADE as for
-`voxmacs-phony--render'."
-  (mapcar (lambda (a) (voxmacs-phony--render a grammar t made))
-          (voxmacs-phony--top (voxmacs-compat-rule-pattern name grammar))))
+  "Rule NAME's alternatives in GRAMMAR, an interface's those of its
+default provider, as template text, MADE as for `voxmacs-phony--render'."
+  (let ((rule (or (plist-get (voxmacs-compat-rule-properties name grammar) :provider) name)))
+    (mapcar (lambda (a) (voxmacs-phony--render a grammar t made))
+            (voxmacs-phony--top (voxmacs-compat-rule-pattern rule grammar)))))
 
 (defun voxmacs-phony--parts (modes)
   "The vocabulary parts, as symbols, of the pseudo-modes in MODES."
@@ -362,7 +381,8 @@ The rules it makes are pushed onto the car of MADE, as (NAME
 (defun voxmacs-phony--walk (grammar)
   "The rules of GRAMMAR that are exported, in definition order, each as
 (NAME KIND . PARTS).  KIND is `slot' for a slot of the vocabulary,
-`rule' for its rule or a version of one, `template' for its template,
+`rule' for its rule, a version of one or an interface, said by its
+default provider, `template' for its template,
 and `user' for a user's interactive procedure rule; PARTS are the
 vocabulary parts a rule or template is of.  A template, a version or a
 user's rule in a disabled module is left out."
@@ -383,7 +403,11 @@ user's rule in a disabled module is left out."
           ((eq type 'dictionary)
            (unless (or (plist-get props :literal) (eq name (voxmacs-phony-symbol "wake")))
              (list name 'slot)))
+          ((eq type 'interface)
+           (when-let* ((parts (voxmacs-phony--parts (voxmacs-compat-rule-modes name grammar))))
+             (cons name (cons 'rule parts))))
           ((not (eq type 'procedure)) nil)
+          ((plist-get props :provider-of) nil)
           ((voxmacs-compat-rule-wrapped-p name grammar)
            (when-let* ((parts (voxmacs-phony--parts (voxmacs-compat-rule-interactive-modes name grammar))))
              (cons name (cons 'template parts))))
@@ -419,7 +443,9 @@ templates."
 
 (defun voxmacs-phony-vocabulary (grammar)
   "The vocabulary file's contents for the finalized phony GRAMMAR, as an
-alist in the order the file has its keys."
+alist in the order the file has its keys.  A key whose members' order
+means nothing has them sorted, so the file changes only when what it
+says does."
   (let* ((walked (voxmacs-phony--walk grammar))
          (meant (seq-keep (pcase-lambda (`(,name ,kind . ,_))
                             (when (memq kind '(slot rule))
@@ -434,13 +460,13 @@ alist in the order the file has its keys."
          (rendered (mapcar (lambda (part) (voxmacs-phony--part part walked grammar))
                            (voxmacs-phony-data :parts))))
     `((version . ,(voxmacs-phony-data :version))
-      (slots . ,(seq-keep (pcase-lambda (`(,name ,kind . ,_))
+      (slots . ,(voxmacs-phony--sorted (seq-keep (pcase-lambda (`(,name ,kind . ,_))
                             (when (and (eq kind 'slot)
                                        (not (plist-get (voxmacs-compat-rule-properties name grammar) :copy-of)))
                               (cons (voxmacs-phony--name name)
                                     (vconcat (voxmacs-compat-dictionary-words name grammar)))))
-                          walked))
-      (copies . ,(funcall named :copy-of))
+                          walked)))
+      (copies . ,(voxmacs-phony--sorted (funcall named :copy-of)))
       (letters . ,(voxmacs-phony-data :letters))
       (ordinals . ,(voxmacs-phony-data :ordinals))
       (numbers . ,(voxmacs-phony-data :numbers))
@@ -454,20 +480,27 @@ alist in the order the file has its keys."
       (mixes . ,(mapcar (lambda (mix) (cons (car mix) (vconcat (mapcar #'symbol-name (cdr mix)))))
                         (voxmacs-phony-data :mixes)))
       (meanings
-       (targets . ,(funcall named :target))
+       (targets . ,(voxmacs-phony--sorted (funcall named :target)))
        (actions . ,(vconcat (mapcar #'car (seq-filter #'cdr (funcall named :action)))))
-       (commands . ,(append (funcall named :command) (list (cons "text" (plist-get text :command)))))
-       (fields . ,(append (funcall named :field) (list (cons "text" (plist-get text :field)))))
+       (commands . ,(voxmacs-phony--sorted (append (funcall named :command) (list (cons "text" (plist-get text :command))))))
+       (fields . ,(voxmacs-phony--sorted (append (funcall named :field) (list (cons "text" (plist-get text :field))))))
        (roles . ,(let ((roles (seq-uniq (funcall named :role))))
                    (when-let* ((twice (seq-find (lambda (r) (cdr (assoc (car r) (cdr (member r roles))))) roles)))
                      (error "%s has two roles" (car twice)))
-                   roles)))
+                   (voxmacs-phony--sorted roles))))
       (wake . ,(let ((wake (voxmacs-phony-data :wake)))
                  `((phrase . ,(plist-get wake :phrase))
                    (candidates . ,(vconcat (plist-get wake :candidates))))))
-      (rules . ,(seq-keep (pcase-lambda (`(,part ,rules ,_)) (and rules (cons part rules))) rendered))
-      (templates . ,(seq-keep (pcase-lambda (`(,part ,_ ,templates)) (and templates (cons part (vconcat templates))))
-                              rendered)))))
+      (rules . ,(voxmacs-phony--sorted
+                 (seq-keep (pcase-lambda (`(,part ,rules ,_)) (and rules (cons part (voxmacs-phony--sorted rules))))
+                           rendered)))
+      (templates . ,(voxmacs-phony--sorted
+                     (seq-keep (pcase-lambda (`(,part ,_ ,templates)) (and templates (cons part (vconcat templates))))
+                               rendered))))))
+
+(defun voxmacs-phony--sorted (alist)
+  "ALIST sorted by its keys' names, a key given twice kept in its order."
+  (sort alist :key (lambda (entry) (format "%s" (car entry)))))
 
 (defun voxmacs-phony--json (value indent)
   "VALUE as JSON, indented by INDENT spaces, each array item and object
@@ -610,6 +643,35 @@ for `voxmacs-phony--user-text'."
                 (when (eq kind 'user)
                   (cons name (voxmacs-phony--user-command name grammar exported))))
               (voxmacs-phony--walk grammar))))
+
+(defun voxmacs-phony-user-providers (grammar)
+  "The user's providers of the vocabulary's interfaces in GRAMMAR, which
+replace their default ones, as an alist of (INTERFACE . EXPORT): EXPORT
+is (:provider RULE :alternatives ALTERNATIVES :rules RULES :dictionaries
+DICTIONARIES), as for `voxmacs-phony--user-command', or (:provider RULE
+:unsayable REASON)."
+  (let ((exported (make-hash-table :test #'eq)))
+    (seq-keep
+     (pcase-lambda (`(,name ,kind . ,_))
+       (when-let* (((eq kind 'rule))
+                   ((eq (voxmacs-compat-rule-type name grammar) 'interface))
+                   (provider (voxmacs-compat-interface-provider name grammar))
+                   ((not (voxmacs-compat-defined-p provider grammar))))
+         (let* ((needs (list nil))
+                (alternatives
+                 (catch 'unsayable
+                   (unless (eq (voxmacs-compat-rule-type provider grammar) 'procedure)
+                     (throw 'unsayable (format "`%s' provides `%s' but is no `phony-defun'" provider name)))
+                   (mapcar (lambda (p) (voxmacs-phony--user-text p grammar exported needs))
+                           (voxmacs-phony--top (voxmacs-compat-rule-pattern provider grammar))))))
+           (cons name
+                 (if (stringp alternatives)
+                     (list :provider provider :unsayable alternatives)
+                   (list :provider provider
+                         :alternatives (delete-dups alternatives)
+                         :rules (voxmacs-phony--made-rules (car needs))
+                         :dictionaries (reverse (delete-dups (cdr needs)))))))))
+     (voxmacs-phony--walk grammar))))
 
 (defun voxmacs-phony-template-p (name grammar)
   "Whether the rule NAME of GRAMMAR is a template of the vocabulary."
