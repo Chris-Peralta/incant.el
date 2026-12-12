@@ -83,6 +83,13 @@ with nil in none, as `phony-provide-from' does."
       (puthash module provider (phony--grammar-module-provision phony--default-grammar))
     (remhash module (phony--grammar-module-provision phony--default-grammar))))
 
+(defun voxmacs-compat-enabled-modules ()
+  "The names of the enabled phony modules, sorted."
+  (let (enabled)
+    (maphash (lambda (name module) (when (phony--module-enabled-p module) (push name enabled)))
+             (phony--grammar-modules phony--default-grammar))
+    (sort enabled #'string<)))
+
 (defun voxmacs-compat-module-enabled-p (module)
   "Whether the phony MODULE is enabled."
   (and-let* ((found (phony--get-module module phony--default-grammar)))
@@ -91,7 +98,8 @@ with nil in none, as `phony-provide-from' does."
 ;;;;; Properties and order
 
 (defvar voxmacs-compat--properties (make-hash-table :test #'eq)
-  "Table from the names of voxmacs's rules to their property plists.")
+  "Table from the names of voxmacs's rules to (MODULE . PROPERTIES): the
+module each is defined in and its property plist.")
 
 (defvar voxmacs-compat--order (make-hash-table :test #'eq)
   "Table from rule names to their place, in the order first defined.
@@ -108,11 +116,12 @@ phony's table of rules reuses a removed rule's place.")
   "Incremented whenever voxmacs defines a rule, and whenever phony gives
 the voxmacs engine a changed grammar, which may redefine one.")
 
-(defun voxmacs-compat-define (name properties)
-  "Record that voxmacs defines the rule NAME with PROPERTIES, a plist."
+(defun voxmacs-compat-define (name properties &optional module)
+  "Record that voxmacs defines the rule NAME with PROPERTIES, a plist, in
+MODULE, by default `voxmacs'."
   (voxmacs-compat--place-name name)
   (cl-incf voxmacs-compat-definitions-tick)
-  (puthash name properties voxmacs-compat--properties))
+  (puthash name (cons (or module 'voxmacs) properties) voxmacs-compat--properties))
 
 (defun voxmacs-compat--place (rule grammar)
   "Place RULE, added to GRAMMAR, after the rules defined before it."
@@ -138,12 +147,42 @@ to the next one defined."
       (advice-remove 'phony--add-rule #'voxmacs-compat--place)
       (advice-remove 'phony-remove-rule #'voxmacs-compat--unplace))))
 
+(defun voxmacs-compat--defined (name grammar)
+  "(MODULE . PROPERTIES) of the rule NAME, if voxmacs defined the rule
+GRAMMAR, or the current definitions, have of that name."
+  (let ((rule (phony--get-rule name (or grammar phony--default-grammar)))
+        (defined (gethash name voxmacs-compat--properties)))
+    (and rule defined (eq (phony--rule-module rule) (car defined)) defined)))
+
+(defun voxmacs-compat-defined-p (name &optional grammar)
+  "Whether voxmacs defined the rule NAME of GRAMMAR, or the current
+definitions."
+  (and (voxmacs-compat--defined name grammar) t))
+
+(defvar voxmacs-compat--dictionaries nil
+  "Cons of `voxmacs-compat-definitions-tick' and the names of voxmacs's
+dictionaries then.")
+
+(defun voxmacs-compat-dictionaries-state ()
+  "A value that is `equal' while voxmacs's dictionaries of the current
+definitions are the same and hold the same entries."
+  (unless (eql (car voxmacs-compat--dictionaries) voxmacs-compat-definitions-tick)
+    (let (names)
+      (maphash (lambda (name rule)
+                 (when (and (phony--dictionary-p rule) (voxmacs-compat--defined name nil))
+                   (push name names)))
+               (phony--grammar-rules phony--default-grammar))
+      (setq voxmacs-compat--dictionaries (cons voxmacs-compat-definitions-tick names))))
+  (mapcar (lambda (name)
+            (let ((rule (phony--get-rule name phony--default-grammar)))
+              ;; A dictionary defined again starts counting again.
+              (and rule (cons (sxhash-eq rule) (phony--dictionary-generation rule)))))
+          (cdr voxmacs-compat--dictionaries)))
+
 (defun voxmacs-compat-rule-properties (name &optional grammar)
   "The properties voxmacs gave the rule NAME, if GRAMMAR, or the current
 definitions, have it."
-  (let ((rule (phony--get-rule name (or grammar phony--default-grammar))))
-    (and rule (eq (phony--rule-module rule) 'voxmacs)
-         (gethash name voxmacs-compat--properties))))
+  (cdr (voxmacs-compat--defined name grammar)))
 
 (defun voxmacs-compat-rule-property (name property)
   "PROPERTY of the rule NAME, as `voxmacs-compat-rule-properties'."
@@ -193,6 +232,24 @@ those phony makes."
 `phony--builtin-phrase'."
   (phony--unparse (phony--procedure-rule-pattern (voxmacs-compat--rule name grammar))))
 
+(defun voxmacs-compat-rule-modes (name grammar)
+  "The modes under which rule NAME is active, nil for always."
+  (remq 'global (phony--rule-modes (voxmacs-compat--rule name grammar))))
+
+(defun voxmacs-compat-dictionary-words (name grammar)
+  "The words of the entries of dictionary NAME, in order."
+  (mapcar #'car (phony--dictionary-mapping (voxmacs-compat--rule name grammar))))
+
+(defun voxmacs-compat-set-dictionary (name alist grammar)
+  "Give dictionary NAME of the finalized GRAMMAR the entries ALIST, there
+alone: the dictionary of the current definitions keeps its own."
+  (let* ((rule (voxmacs-compat--rule name grammar))
+         (storage (phony--dictionary-storage rule)))
+    (setf (phony--dictionary-storage rule)
+          ;; A later generation, so phony's parser of it is made again.
+          (phony--make-dictionary-storage
+           :mapping alist :generation (1+ (phony--dictionary-storage-generation storage))))))
+
 (defun voxmacs-compat-rule-alternatives (name grammar)
   "The names of the alternatives of open rule NAME, by name."
   (mapcar #'phony--name
@@ -220,6 +277,16 @@ wrappers.")
                (dolist (rule (phony--get-rules grammar) table)
                  (when (and (phony--rule-generated-p rule) (phony--procedure-rule-p rule))
                    (puthash (voxmacs-compat--wrapped rule) rule table)))))))
+
+(defun voxmacs-compat-rule-wrapped-p (name grammar)
+  "Whether rule NAME was defined interactive, in a module enabled or not."
+  (and (voxmacs-compat--wrapper name grammar) t))
+
+(defun voxmacs-compat-rule-wrapper-modes (name grammar)
+  "The modes rule NAME was defined interactive under, in a module enabled
+or not, or nil."
+  (and-let* ((wrapper (voxmacs-compat--wrapper name grammar)))
+    (phony--rule-modes wrapper)))
 
 (defun voxmacs-compat-rule-interactive-modes (name grammar)
   "The modes under which rule NAME can be said alone, or nil when never."
@@ -254,22 +321,28 @@ first.")
     (maphash (lambda (from to) (push from parts) (push to parts)) (phony--grammar-module-provision grammar))
     parts))
 
-(defun voxmacs-compat-grammar (&optional modules)
+(defun voxmacs-compat-grammar (&optional modules own)
   "The finalized grammar of the current definitions, with the modules in
 the list MODULES enabled.  It shares their dictionaries; do not change
-it."
+it.  With OWN, a grammar apart from the one without, whose dictionaries
+`voxmacs-compat-set-dictionary' may change there alone."
   (let* ((definitions (voxmacs-compat--definitions))
+         (modules (if own (cons t modules) modules))
          (same (lambda (key) (and (equal (car key) modules)
                                   (length= (cdr key) (length definitions))
                                   (cl-every #'eq (cdr key) definitions)))))
     (or (cdr (seq-find (lambda (entry) (funcall same (car entry))) voxmacs-compat--grammars))
         (let ((grammar (let ((phony--default-grammar (phony--copy-grammar phony--default-grammar)))
-                         (dolist (name modules)
+                         (dolist (name (remq t modules))
                            (setf (phony--module-enabled-p (phony--get-module name phony--default-grammar)) t))
                          (phony--finalize-grammar))))
           (push (cons (cons (copy-sequence modules) definitions) grammar) voxmacs-compat--grammars)
           (setq voxmacs-compat--grammars (seq-take voxmacs-compat--grammars 4))
           grammar))))
+
+(defun voxmacs-compat-exported-grammar ()
+  "The grammar phony last exported, which its own parse reads."
+  phony--exported-grammar)
 
 (defun voxmacs-compat-evaluate-ast (ast &optional grammar)
   "The value of AST, a command of a parse, its rules in GRAMMAR or the
