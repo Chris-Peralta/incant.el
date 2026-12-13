@@ -265,37 +265,45 @@ the wake phrase as the commands that sleep and wake here, or nil."
                                    "sleep" (incant-grammar-normalize (incant-grammar--spoken "sleep now"))))))
             (t commands)))))
 
+(defun incant-parse--results (texts vocabulary &optional grammar)
+  "The helper's results of parsing each of TEXTS in VOCABULARY, a result
+it refused as (error . MESSAGE).  GRAMMAR, when given, is VOCABULARY's.
+In `asleep' only the wake phrase is heard."
+  (incant-parse--start)
+  (incant-parse--vocabulary vocabulary grammar)
+  (let* ((results (make-vector (length texts) 'unanswered))
+         (conn incant-parse--connection)
+         (deadline (+ (float-time) incant-parse-timeout)))
+    (seq-do-indexed
+     (lambda (text i)
+       (jsonrpc-async-request conn "parse"
+                              (if (eq vocabulary 'asleep)
+                                  `((text . ,text) (asleep . t))
+                                `((text . ,text) (grammars . ,(vector (symbol-name vocabulary)))))
+                              :success-fn (lambda (result) (aset results i result))
+                              :error-fn (lambda (err) (aset results i (cons 'error (plist-get err :message))))
+                              :timeout-fn #'ignore))
+     texts)
+    (while (and (eq (aref results (1- (length results))) 'unanswered)
+                (jsonrpc-running-p conn)
+                (< (float-time) deadline))
+      (accept-process-output (jsonrpc--process conn) 0.05 nil t))
+    (unless (jsonrpc-running-p conn) (incant-parse--refused "it exited"))
+    (when (memq 'unanswered (append results nil))
+      (error "incant: the parser did not answer"))
+    (append results nil)))
+
 (defun incant-parse--ask (texts vocabulary &optional grammar)
   "The answers to parsing each of TEXTS in VOCABULARY, each the commands
 of its parse as the helper sends them, or nil.  GRAMMAR, when given, is
 VOCABULARY's.  In `asleep' only the wake phrase is heard."
   (when texts
-    (incant-parse--start)
-    (incant-parse--vocabulary vocabulary grammar)
-    (let* ((answers (make-vector (length texts) 'unanswered))
-           (conn incant-parse--connection)
-           (deadline (+ (float-time) incant-parse-timeout)))
-      (seq-do-indexed
-       (lambda (text i)
-         (jsonrpc-async-request conn "parse"
-                                (if (eq vocabulary 'asleep)
-                                    `((text . ,text) (asleep . t))
-                                  `((text . ,text) (grammars . ,(vector (symbol-name vocabulary)))))
-                                :success-fn (lambda (result) (aset answers i (incant-parse--answer result text)))
-                                :error-fn (lambda (err) (aset answers i (cons 'error (plist-get err :message))))
-                                :timeout-fn #'ignore))
-       texts)
-      (while (and (eq (aref answers (1- (length answers))) 'unanswered)
-                  (jsonrpc-running-p conn)
-                  (< (float-time) deadline))
-        (accept-process-output (jsonrpc--process conn) 0.05 nil t))
-      (unless (jsonrpc-running-p conn) (incant-parse--refused "it exited"))
-      (mapcar (lambda (answer)
-                (pcase answer
-                  ('unanswered (error "incant: the parser did not answer"))
-                  (`(error . ,message) (error "incant: the parser could not parse: %s" message))
-                  (_ answer)))
-              answers))))
+    (cl-mapcar (lambda (result text)
+                 (pcase result
+                   (`(error . ,message) (error "incant: the parser could not parse: %s" message))
+                   (_ (incant-parse--answer result text))))
+               (incant-parse--results texts vocabulary grammar)
+               texts)))
 
 (defun incant-parse-said (text vocabulary)
   "The commands of TEXT, parsed by the helper in VOCABULARY, as it sends

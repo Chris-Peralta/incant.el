@@ -4,10 +4,12 @@
 
 ;;; Commentary:
 
-;; `incant-install-helper' fetches this platform's release archive
-;; (incant and its libraries), checks it against the release's
-;; SHA256SUMS and unpacks it into `user-emacs-directory'.  Uses curl, tar
-;; and sha256sum or shasum, which Linux and macOS have.  Then
+;; `incant-install-helper' fetches this platform's archive (incant and
+;; its libraries) of the Incant release incant.el pins, checks the
+;; release's SHA256SUMS is signed with Incant's key and names that
+;; release, checks the archive against it and unpacks it into
+;; `user-emacs-directory'.  Uses curl, tar, ssh-keygen and sha256sum or
+;; shasum, which Linux and macOS have.  Then
 ;; `incant-setup-models' has incant download its models, each checked
 ;; against a SHA-256 pinned in incant, and approve this Emacs.
 
@@ -15,12 +17,19 @@
 
 (require 'incant-process)
 
-(defconst incant-version "0.0.3"
-  "The package version, as in incant.el's header.  A release tagged
-v<version> holds the matching helper.")
+(defconst incant-helper-version "0.1.0"
+  "The Incant release incant.el installs and is checked against, its tag
+without the v.  tools/incant-bin.sh reads it.")
+
+(defconst incant-release-key
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBJkODplLZP/QG/Ot2boIz4v31dPtLmpFQsJhNXD519d"
+  "The public key Incant signs its releases with, as ssh-keygen writes it.")
+
+(defconst incant--release-namespace "incant-release"
+  "The ssh-keygen namespace, and the signer's name, of a release's signature.")
 
 (defcustom incant-release-url
-  (format "https://github.com/voxmacs/voxmacs/releases/download/v%s/" incant-version)
+  (format "https://github.com/Chris-Peralta/incant/releases/download/v%s/" incant-helper-version)
   "Where `incant-install-helper' downloads from, ending in a slash."
   :type 'string
   :group 'incant)
@@ -32,34 +41,62 @@ v<version> holds the matching helper.")
         (arch (car (split-string system-configuration "-"))))
     (let ((platform (format "%s-%s" os (if (equal arch "aarch64") "arm64" arch))))
       (unless (and os (member platform incant--released-platforms))
-        (user-error "incant: no helper is released for %s; build one with tools/build-dist.sh"
+        (user-error "incant: no helper is released for %s; build one from Incant's source"
                     system-configuration))
       platform)))
 
-(defun incant--install-call (command then fail)
-  "Run COMMAND, then call THEN with its output, or FAIL with an error string."
-  (let ((buf (generate-new-buffer " *incant-install*")))
-    (make-process
-     :name "incant-install" :buffer buf :command command :noquery t :connection-type 'pipe
-     :sentinel (lambda (proc _)
-                 (unless (process-live-p proc)
-                   (let ((out (with-current-buffer buf (buffer-string))))
-                     (kill-buffer buf)
-                     (if (eql (process-exit-status proc) 0)
-                         ;; Errors in a sentinel are only logged by Emacs.
-                         (condition-case err (funcall then out)
-                           (error (funcall fail (error-message-string err))))
-                       (funcall fail (format "%s failed: %s" (car command) (string-trim out))))))))))
+(defun incant--install-call (command then fail &optional input)
+  "Run COMMAND, then call THEN with its output, or FAIL with an error string.
+INPUT, a file, is COMMAND's standard input."
+  (let* ((buf (generate-new-buffer " *incant-install*"))
+         (proc (make-process
+                :name "incant-install" :buffer buf :command command :noquery t :connection-type 'pipe
+                :sentinel (lambda (proc _)
+                            (unless (process-live-p proc)
+                              (let ((out (with-current-buffer buf (buffer-string))))
+                                (kill-buffer buf)
+                                (if (eql (process-exit-status proc) 0)
+                                    ;; Errors in a sentinel are only logged by Emacs.
+                                    (condition-case err (funcall then out)
+                                      (error (funcall fail (error-message-string err))))
+                                  (funcall fail (format "%s failed: %s" (car command) (string-trim out))))))))))
+    (when input
+      (process-send-string proc (with-temp-buffer
+                                  (insert-file-contents-literally input)
+                                  (buffer-string)))
+      (process-send-eof proc))))
 
 (defun incant--sha256-command (file)
   (if (executable-find "sha256sum")
       (list "sha256sum" file)
     (list "shasum" "-a" "256" file)))
 
+(defun incant--verify-sums (tmp then fail)
+  "Call THEN once SHA256SUMS in TMP is signed with `incant-release-key'
+and names release `incant-helper-version', else FAIL with why."
+  (let ((sums (expand-file-name "SHA256SUMS" tmp))
+        (signers (expand-file-name "allowed_signers" tmp)))
+    (with-temp-file signers
+      (insert incant--release-namespace " " incant-release-key "\n"))
+    (incant--install-call
+     (list "ssh-keygen" "-Y" "verify" "-f" signers "-I" incant--release-namespace
+           "-n" incant--release-namespace "-s" (concat sums ".sig"))
+     (lambda (_)
+       (let ((first (with-temp-buffer
+                      (insert-file-contents sums)
+                      (buffer-substring (point-min) (line-end-position)))))
+         (if (equal first (concat "version v" incant-helper-version))
+             (funcall then)
+           (funcall fail (format "SHA256SUMS is for %s, not version v%s"
+                                 (string-remove-prefix "version " first) incant-helper-version)))))
+     (lambda (err) (funcall fail (format "SHA256SUMS is not signed with Incant's key: %s" err)))
+     sums)))
+
 (defun incant--install (archives dir callback)
   "Download ARCHIVES, check them and unpack them into DIR.
 CALLBACK gets nil on success or an error string.  Nothing is unpacked
-unless every archive matches SHA256SUMS."
+unless SHA256SUMS is signed with Incant's key and names the release
+incant.el pins, and every archive matches it."
   (let* ((tmp (make-temp-file "incant-install" t))
          (sums (expand-file-name "SHA256SUMS" tmp))
          (finish (lambda (err) (delete-directory tmp t) (funcall callback err)))
@@ -96,7 +133,10 @@ unless every archive matches SHA256SUMS."
               (incant--install-call
                (list "tar" "xzf" (expand-file-name (car todo) tmp) "-C" dir)
                (lambda (_) (funcall unpack (cdr todo))) finish))))
-    (funcall fetch "SHA256SUMS" (lambda () (funcall check archives)))))
+    (funcall fetch "SHA256SUMS"
+             (lambda ()
+               (funcall fetch "SHA256SUMS.sig"
+                        (lambda () (incant--verify-sums tmp (lambda () (funcall check archives)) finish)))))))
 
 ;;;###autoload
 (defun incant-install-helper (dictation)

@@ -1,0 +1,58 @@
+name: check
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+# incant.el's own tests start no Incant. Its compatibility job runs every
+# test against the Incant release it pins (`incant-helper-version'),
+# installed by its own installer; on a schedule the same job runs
+# against Incant's main branch, reporting only, so a break is seen
+# before the pin moves.
+jobs:
+  own:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@v8.0
+        with:
+          version: '30.1'
+      - run: tools/ert.sh
+  compat:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@v8.0
+        if: runner.os == 'Linux'
+        with:
+          version: '30.1'
+      # setup-emacs's Nix has no Intel macOS build.
+      - run: brew install emacs
+        if: runner.os == 'macOS'
+      - run: tools/compat.sh
+  incant-main:
+    if: github.event_name == 'schedule'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Chris-Peralta/incant
+          path: .deps/incant-main
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: .deps/incant-main/go.sum
+      - uses: purcell/setup-emacs@v8.0
+        with:
+          version: '30.1'
+      - run: tools/compat.sh
+        env:
+          INCANT_SOURCE: ${{ github.workspace }}/.deps/incant-main

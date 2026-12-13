@@ -1,0 +1,9 @@
+*.elc
+*-autoloads.el
+
+# Emacs autosave and lock files
+\#*#
+.#*
+
+# Dependencies tools/deps.sh and tools/incant-bin.sh fetch
+/.deps/

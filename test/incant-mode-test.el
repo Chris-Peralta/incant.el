@@ -7,9 +7,9 @@
 (require 'incant)
 (require 'incant-fixture)
 
-;; Typed words are parsed by the Incant tools/ert.sh names.
-(setq incant-parse-program
-      (or (getenv "INCANT_PROGRAM") (error "INCANT_PROGRAM is not set: run tools/ert.sh")))
+;; Typed words are parsed as Incant parsed them (incant-ert.el).
+(require 'incant-ert)
+(incant-ert-use (expand-file-name "parses.eld" (file-name-directory (or load-file-name buffer-file-name))))
 
 (defun incant-test-end () "End `incant-test-say'." (interactive))
 (define-key global-map [incant-test-end] #'incant-test-end)
@@ -148,6 +148,7 @@ interface is left out, and the command set's grammar is still heard."
 (ert-deftest incant-a-users-rule-on-a-command-sets-words-is-warned-of ()
   "Once `incant lint' has found it, a sync warns of a user's rule taking a
 command's words, and not of one with words of its own."
+  :tags '(incant)
   (let ((warnings nil)
         (deadline (+ (float-time) 30))
         (taken "`incant-test-plant' takes the words of the command set's `plant', \"plant apple\", and runs instead of it"))
@@ -174,6 +175,7 @@ command's words, and not of one with words of its own."
                                  (list "--eval" (prin1-to-string form))))))
 
 (ert-deftest incant-a-users-rule-is-heard-runs-and-is-undone-with-no-command-set ()
+  :tags '(incant)
   (let ((out (incant-test-batch
               `(progn (require 'incant)
                       (setq incant-parse-program ,incant-parse-program)

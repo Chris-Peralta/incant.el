@@ -30,20 +30,15 @@
 (defconst incant-schema-version 1
   "The grammar schema incant.el sends.")
 
-(defconst incant--dist
-  (expand-file-name "../incant/dist/" (file-name-directory (or load-file-name buffer-file-name)))
-  "Where Incant's development build is, beside incant.el in its source tree.")
-
 (defconst incant--helper-file
   (if (eq system-type 'darwin) "Incant.app/Contents/MacOS/incant" "incant")
-  "Where incant is in Incant's dist/ and in a release archive: on macOS inside
-Incant.app, the app the microphone permission is Incant's through.")
+  "Where incant is in a release archive: on macOS inside Incant.app, the
+app the microphone permission is Incant's through.")
 
-(defcustom incant-program
-  (let ((dev (expand-file-name incant--helper-file incant--dist)))
-    (if (file-exists-p dev) dev (locate-user-emacs-file (concat "incant/" incant--helper-file))))
-  "Path to incant, the speech engine: a development build in Incant's dist/,
-otherwise a release archive unpacked into `user-emacs-directory'."
+(defcustom incant-program (locate-user-emacs-file (concat "incant/" incant--helper-file))
+  "Path to incant, the speech engine: by default the release
+`incant-install-helper' unpacks into `user-emacs-directory'.  Set it
+to run another, such as a build of Incant's source."
   :type 'file
   :group 'incant)
 
