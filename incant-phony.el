@@ -545,9 +545,11 @@ cannot say it."
 
 (defun voxmacs-phony--vocabulary-p (symbol grammar)
   "Whether the rule SYMBOL of GRAMMAR is a slot, rule or literal of the
-vocabulary, rather than a template or a user's."
+vocabulary, rather than a template, an interface's default provider, which
+a user's provider replaces, or a user's."
   (and (voxmacs-compat-defined-p symbol grammar)
-       (not (voxmacs-compat-rule-wrapped-p symbol grammar))))
+       (not (voxmacs-compat-rule-wrapped-p symbol grammar))
+       (not (plist-get (voxmacs-compat-rule-properties symbol grammar) :provider-of))))
 
 (defun voxmacs-phony--user-reference (symbol grammar exported needs)
   "The text of a reference to the rule SYMBOL from a user's rule, as
