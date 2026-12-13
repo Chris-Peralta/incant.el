@@ -258,28 +258,40 @@ registering them in REGISTRY with the properties BODY starts with."
       (while (keywordp (car body))
         (push (pop body) props)
         (push (pop body) props))
+      ;; `find-function' finds the command by its property in Emacs 31,
+      ;; and in Emacs 30 by expanding this to the defalias.
       `(progn
          (cl-defun ,handler ,(incant--lax-arglist arglist) ,docstring ,@body)
+         (defalias ',(incant--say-symbol name)
+           (incant--say-command ',registry ,name ,(and words t)) ,docstring)
          (incant--register ',registry ,name
                             (list :function #',handler
-                                  :command (incant--define-say ',registry ,name ,docstring ,(and words t))
+                                  :command (incant--said-command ,name ,docstring)
                                   ,@(nreverse props)))
          (put ',(incant--say-symbol name) 'find-function-type-alist '((nil . incant--find-definition)))))))
 
-(defun incant--define-say (registry name doc &optional needs-words)
-  "Define NAME's command `incant--say-symbol', documented by DOC, which runs
-NAME from REGISTRY as `incant--say-interactively' says.  With
-NEEDS-WORDS it refuses, since only speech fills its arguments.  Return
-the command."
+(defun incant--say-command (registry name needs-words)
+  "The body of NAME's command, which runs NAME from REGISTRY as
+`incant--say-interactively' says.  With NEEDS-WORDS it refuses, since
+only speech fills its arguments."
+  (lambda (&optional arg)
+    (interactive "P")
+    (incant--say-interactively registry name arg needs-words)))
+
+(defun incant--said-command (name doc)
+  "Finish NAME's command `incant--say-symbol', documented by DOC, and
+return it."
   (let ((fn (incant--say-symbol name)))
-    (defalias fn (lambda (&optional arg)
-                   (interactive "P")
-                   (incant--say-interactively registry name arg needs-words))
-      doc)
     (put fn 'incant-name name)
     (put fn 'function-documentation `(incant--say-doc ,doc ,name))
     (run-hook-with-args 'incant-loop-command-functions (list fn) incant-loop--events-mode)
     fn))
+
+(defun incant--define-say (registry name doc &optional needs-words)
+  "Define NAME's command `incant--say-symbol', documented by DOC, which runs
+NAME from REGISTRY.  With NEEDS-WORDS it refuses.  Return the command."
+  (defalias (incant--say-symbol name) (incant--say-command registry name needs-words) doc)
+  (incant--said-command name doc))
 
 (defun incant--say-doc (doc name)
   "DOC, then how to say NAME, as `incant-spoken-forms' has it now."
