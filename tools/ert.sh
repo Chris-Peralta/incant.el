@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs voxmacs's ERT suite, with no command set's files or dependencies.
+# Runs incant.el's ERT suite, with no command set's files or dependencies.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools/deps.sh
-# Typed words are parsed by the Incant voxmacs is checked against.
+# Typed words are parsed by the Incant incant.el is checked against.
 INCANT_PROGRAM=$(tools/incant-bin.sh)
 export INCANT_PROGRAM
 # The parser reads no Incant config of the user's.

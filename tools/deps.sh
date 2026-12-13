@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches voxmacs's Elisp dependencies at pinned commits into .deps/ for tests.
+# Fetches incant.el's Elisp dependencies at pinned commits into .deps/ for tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pin() {

@@ -1,71 +1,71 @@
-;;; voxmacs-heard.el --- The voice commands heard -*- lexical-binding: t -*-
+;;; incant-heard.el --- The voice commands heard -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: AGPL-3.0-or-later
 
 ;;; Commentary:
 
-;; `voxmacs-heard' shows each phrase heard and how it went, newest last.
+;; `incant-heard' shows each phrase heard and how it went, newest last.
 ;; A command's phrase is a button describing the function that ran it.
-;; The mode line shows the last phrase for `voxmacs-heard-seconds'.
+;; The mode line shows the last phrase for `incant-heard-seconds'.
 
 ;;; Code:
 
-(require 'voxmacs-actions)
+(require 'incant-actions)
 
-(defcustom voxmacs-heard-lines 1000
+(defcustom incant-heard-lines 1000
   "Lines the log keeps."
   :type 'natnum
-  :group 'voxmacs)
+  :group 'incant)
 
-(defcustom voxmacs-heard-seconds 4
+(defcustom incant-heard-seconds 4
   "Seconds the mode line shows the last phrase heard while awake; 0
 never shows it."
   :type 'number
-  :group 'voxmacs)
+  :group 'incant)
 
-(defface voxmacs-heard-failed '((t :inherit error))
+(defface incant-heard-failed '((t :inherit error))
   "The last phrase heard in the mode line, when it was refused.")
 
-(defface voxmacs-heard-rejected '((t :inherit shadow))
+(defface incant-heard-rejected '((t :inherit shadow))
   "The last phrase heard in the mode line, when it was not a command.")
 
-(defvar voxmacs-heard--last nil
+(defvar incant-heard--last nil
   "(TEXT RESULT TIME) of the last phrase heard.")
 
-(defun voxmacs-heard-mode-line ()
+(defun incant-heard-mode-line ()
   "The last phrase heard, for the mode line, while it is recent."
-  (pcase voxmacs-heard--last
+  (pcase incant-heard--last
     (`(,text ,result ,time)
-     (when (< (- (float-time) time) voxmacs-heard-seconds)
+     (when (< (- (float-time) time) incant-heard-seconds)
        (concat " " (propertize (concat "\"" (string-replace "%" "%%" (truncate-string-to-width text 40 nil nil "...")) "\"")
                                'face (pcase result
-                                       ('failed 'voxmacs-heard-failed)
-                                       ('rejected 'voxmacs-heard-rejected))))))))
+                                       ('failed 'incant-heard-failed)
+                                       ('rejected 'incant-heard-rejected))))))))
 
-(defun voxmacs-heard--show (text result)
+(defun incant-heard--show (text result)
   "Show TEXT in the mode line, unless RESULT says it was ignored."
-  (when (and (not (eq result 'ignored)) (> voxmacs-heard-seconds 0))
-    (setq voxmacs-heard--last (list text result (float-time)))
+  (when (and (not (eq result 'ignored)) (> incant-heard-seconds 0))
+    (setq incant-heard--last (list text result (float-time)))
     (force-mode-line-update t)
-    (run-with-timer voxmacs-heard-seconds nil #'force-mode-line-update t)))
+    (run-with-timer incant-heard-seconds nil #'force-mode-line-update t)))
 
-(add-hook 'voxmacs-command-functions #'voxmacs-heard--show)
+(add-hook 'incant-command-functions #'incant-heard--show)
 
-(defconst voxmacs-heard--buffer "*voxmacs heard*")
+(defconst incant-heard--buffer "*incant heard*")
 
-(define-derived-mode voxmacs-heard-mode special-mode "Voxmacs-Heard"
+(define-derived-mode incant-heard-mode special-mode "Incant-Heard"
   "The voice commands heard, newest last.")
 
-(defun voxmacs-heard--buffer ()
-  (or (get-buffer voxmacs-heard--buffer)
-      (with-current-buffer (get-buffer-create voxmacs-heard--buffer)
-        (voxmacs-heard-mode)
+(defun incant-heard--buffer ()
+  (or (get-buffer incant-heard--buffer)
+      (with-current-buffer (get-buffer-create incant-heard--buffer)
+        (incant-heard-mode)
         (current-buffer))))
 
-(defun voxmacs-heard--record (text result)
+(defun incant-heard--record (text result)
   "Add TEXT and RESULT to the log."
-  (let ((fn voxmacs-running-function))
-    (with-current-buffer (voxmacs-heard--buffer)
+  (let ((fn incant-running-function))
+    (with-current-buffer (incant-heard--buffer)
       (let ((inhibit-read-only t)
             (follow (mapcar (lambda (w) (cons w (= (window-point w) (point-max))))
                             (get-buffer-window-list nil nil t))))
@@ -78,19 +78,19 @@ never shows it."
             (insert text))
           (insert "\n")
           (goto-char (point-min))
-          (forward-line (- (count-lines (point-min) (point-max)) voxmacs-heard-lines))
+          (forward-line (- (count-lines (point-min) (point-max)) incant-heard-lines))
           (delete-region (point-min) (point)))
         (pcase-dolist (`(,w . ,at-end) follow)
           (when at-end (set-window-point w (point-max))))))))
 
-(add-hook 'voxmacs-command-functions #'voxmacs-heard--record)
+(add-hook 'incant-command-functions #'incant-heard--record)
 
 ;;;###autoload
-(defun voxmacs-heard ()
+(defun incant-heard ()
   "Show the voice commands heard, newest last."
   (interactive)
-  (pop-to-buffer (voxmacs-heard--buffer))
+  (pop-to-buffer (incant-heard--buffer))
   (goto-char (point-max)))
 
-(provide 'voxmacs-heard)
-;;; voxmacs-heard.el ends here
+(provide 'incant-heard)
+;;; incant-heard.el ends here
