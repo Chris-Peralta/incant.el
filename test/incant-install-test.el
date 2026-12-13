@@ -98,28 +98,84 @@ BODY sees `dir', an empty install directory, `release', `root', and
                               (cadr (should-error (call-interactively #'incant-install-helper)
                                                   :type 'user-error)))))))
 
-(ert-deftest incant-setup-models-approves-this-emacs-and-shows-progress ()
-  (let* ((dir (make-temp-file "incant-setup" t))
-         (incant-program (expand-file-name "incant" dir))
-         (args (expand-file-name "args" dir))
-         (messages nil)
-         (result 'pending))
-    (unwind-protect
-        (progn
-          (with-temp-file incant-program
-            (insert "#!/bin/sh\necho \"$@\" > " (shell-quote-argument args)
-                    "\necho downloading model.tar.bz2: 10 MB of 20 MB\n"))
-          (set-file-modes incant-program #o755)
-          (cl-letf (((symbol-function 'message)
-                     (lambda (fmt &rest a) (push (apply #'format fmt a) messages))))
-            (incant-setup-models t (lambda (err) (setq result err)))
-            (with-timeout (10 (error "setup did not finish"))
-              (while (eq result 'pending) (accept-process-output nil 0.02))))
-          (should (null result))
-          (should (equal (with-temp-buffer (insert-file-contents args) (string-trim (buffer-string)))
-                         (format "setup -allow %s -dictation" (incant--emacs-executable))))
-          (should (seq-find (lambda (m) (string-match-p "10 MB of 20 MB" m)) messages)))
-      (delete-directory dir t))))
+(defmacro incant-test-with-fake-incant (&rest body)
+  "Run BODY with `incant-program' a script that records each run's
+arguments, a line each, in the file `args' names, and prints progress."
+  (declare (indent 0))
+  `(let* ((dir (make-temp-file "incant-setup" t))
+          (incant-program (expand-file-name "incant" dir))
+          (args (expand-file-name "args" dir))
+          (messages nil))
+     (unwind-protect
+         (progn
+           (with-temp-file incant-program
+             (insert "#!/bin/sh\necho \"$@\" >> " (shell-quote-argument args)
+                     "\necho downloading model.tar.bz2: 10 MB of 20 MB\n"))
+           (set-file-modes incant-program #o755)
+           (cl-letf (((symbol-function 'message)
+                      (lambda (fmt &rest a) (push (apply #'format fmt a) messages))))
+             ,@body))
+       (delete-directory dir t))))
+
+(defun incant-test-setup (dictation answer)
+  "Run `incant-setup-models' with DICTATION, answering ANSWER when asked,
+and return its result and the question."
+  (let ((result 'pending) question)
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (q) (setq question q) answer)))
+      (incant-setup-models dictation (lambda (err) (setq result err)))
+      (with-timeout (10 (error "setup did not finish"))
+        (while (eq result 'pending) (accept-process-output nil 0.02))))
+    (list result question)))
+
+(ert-deftest incant-setup-models-asks-with-each-url-then-adds-and-approves ()
+  (incant-test-with-fake-incant
+    (pcase-let ((`(,result ,question) (incant-test-setup t t)))
+      (should (null result))
+      (dolist (file (list (concat incant--command-model ".tar.bz2") (concat incant--dictation-model ".tar.bz2") "silero_vad.onnx"))
+        (should (string-search (concat incant--models-url file) question)))
+      (should (equal (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))
+                     (list (concat "allow " (incant--emacs-executable))
+                           (concat "model add -yes " incant--command-model)
+                           (concat "model add -yes " incant--dictation-model))))
+      (should (seq-find (lambda (m) (string-match-p "10 MB of 20 MB" m)) messages)))))
+
+(ert-deftest incant-setup-models-approves-emacs-though-a-download-fails ()
+  (incant-test-with-fake-incant
+    (with-temp-file incant-program
+      (insert "#!/bin/sh\necho \"$@\" >> " (shell-quote-argument args)
+              "\ncase \"$*\" in *" incant--dictation-model "*) echo cut off; exit 1;; esac\n"))
+    (should (car (incant-test-setup t t)))
+    (should (member (concat "allow " (incant--emacs-executable))
+                    (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))))))
+
+(ert-deftest incant-setup-models-declined-runs-nothing ()
+  (incant-test-with-fake-incant
+    (should (car (incant-test-setup nil nil)))
+    (should-not (file-exists-p args))))
+
+(ert-deftest incant-a-swapped-model-changes-whether-dictation-can-be-chosen ()
+  (let ((incant-dictation-available nil)
+        (incant-speech-mode 'command)
+        (incant-state 'awake)
+        (incant--muted nil) (incant--held nil) (incant--approved nil) (incant--engine-asleep nil)
+        (state (lambda (dictation)
+                 (incant--notification nil "state" `((asleep . :json-false) (changed . ["capabilities"])
+                                                     (capabilities (mode . "ctc") (dictation . ,dictation)))))))
+    (cl-letf (((symbol-function 'incant-set-state) #'ignore))
+      (funcall state t)
+      (incant-set-speech-mode 'dictation)
+      (should (eq incant-speech-mode 'dictation))
+      (incant-set-speech-mode 'command)
+      (funcall state :json-false)
+      (should-error (incant-set-speech-mode 'mixed) :type 'user-error))))
+
+(ert-deftest incant-a-missing-model-says-how-to-add-it-from-emacs ()
+  (let (messages)
+    (cl-letf (((symbol-function 'message)
+               (lambda (fmt &rest a) (push (apply #'format fmt a) messages))))
+      (incant--notification nil "log" '((level . "error") (code . "model_unavailable")
+                                        (message . "the command model m is not installed: run incant model add m"))))
+    (should (string-match-p "incant model add m.*M-x incant-setup-models" (car messages)))))
 
 (ert-deftest incant-install-approves-the-executable-incant-sees ()
   "Not a wrapper script that ran Emacs, as Nix's are."

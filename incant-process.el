@@ -57,7 +57,11 @@ macOS."
   :group 'incant)
 
 (defcustom incant-args nil
-  "Extra arguments for the helper, such as (\"-mode\" \"kws\")."
+  "Extra arguments for the helper, such as (\"-threads\" \"4\").
+To change the model, run `incant model set' in a shell instead: it
+swaps a running daemon's model with its clients connected.  A model or
+mode flag here (-mode, -model, -dictation-model) overrides it, and
+takes effect only once no other client is connected to the daemon."
   :type '(repeat string)
   :group 'incant)
 
@@ -464,7 +468,10 @@ to the phrases it ran."
         ("log"
          (if (equal .level "info")
              (message "incant: Incant: %s" .message)
-           (message "incant: helper %s%s: %s" .level (if .code (format " %s" .code) "") .message)))))))
+           (message "incant: helper %s%s: %s%s" .level (if .code (format " %s" .code) "") .message
+                    (if (and (equal .code "model_unavailable") (string-search "incant model add" .message))
+                        "; M-x incant-setup-models runs it from Emacs"
+                      ""))))))))
 
 (defun incant--log-message (direction text &optional method)
   "Log a message to or from the helper, TEXT, in DIRECTION, without the
@@ -605,6 +612,9 @@ the helper for."
         (incant--send-again))
       (message (if incant--approved "incant: Incant approved this Emacs"
                  "incant: Incant has not approved this Emacs: run `incant allow' in a shell")))
+    (when (seq-contains-p .changed "capabilities")
+      ;; A daemon swapped its model (incant model set).
+      (setq incant-dictation-available (eq .capabilities.dictation t)))
     (unless starting
       (setq incant--engine-asleep (eq .asleep t))
       (incant-set-state (if incant--engine-asleep 'asleep 'awake)))

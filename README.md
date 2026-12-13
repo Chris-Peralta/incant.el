@@ -59,21 +59,53 @@ a warning naming both. `(setopt incant-phony-engine nil)` before
 
 ## Installing
 
+phony and simulacrum, which it needs, are on no package archive, so
+install them first:
+
 ```elisp
-(use-package incant :vc (:url "https://github.com/Chris-Peralta/incant.el"))
+(use-package simulacrum :vc (:url "https://github.com/ErikPrantare/simulacrum.el"))
+(use-package phony :vc (:url "https://github.com/ErikPrantare/phony.el"))
+(use-package incant :vc (:url "https://github.com/Chris-Peralta/incant.el" :rev :newest))
 ```
+
+`:rev :newest` installs incant.el's latest commit, which pins an Incant
+release that is published, rather than the last commit that changed its
+version.
 
 `M-x incant-install-helper` downloads the Incant release incant.el pins
 (`incant-helper-version`) for your platform (Linux x86_64, macOS Apple
 Silicon or Intel). It checks that the release's `SHA256SUMS` is signed
 with Incant's release key, which incant.el carries
 (`incant-release-key`), and names that release, checks the archive
-against it, and unpacks it into `~/.emacs.d/incant/`. Then it runs
-`incant setup`, which downloads the models into Incant's data
-directory, each checked against a SHA-256 pinned in `incant`, and
-approves this Emacs. It needs `curl`, `tar` and `ssh-keygen`, which
-Linux and macOS have. To run another Incant, such as a build of its
-source, set `incant-program`.
+against it, and unpacks it into `~/.emacs.d/incant/`. Then
+`incant-setup-models` shows the URLs of the models it will download
+from Sherpa-ONNX's release, and once you agree runs `incant model add`,
+which downloads them into Incant's data directory, each checked against
+the release's `checksum.txt`, and `incant allow`, which approves this
+Emacs. It needs `curl`, `tar` and `ssh-keygen`, which Linux and macOS
+have. To run another Incant, such as a build of its source, set
+`incant-program`.
+
+To change the model, run `incant model set NAME` in a shell (`incant
+model search` lists them): it swaps a running daemon's model with
+Emacs connected. A model or mode flag in `incant-args` (`-mode`,
+`-model`, `-dictation-model`) overrides `incant model set`, and takes
+effect only once no other client is connected to the daemon.
+
+### Example config
+
+`examples/init.el` is a config to start from: it installs incant.el
+and its dependencies, binds keys to start, stop and mute listening, and
+adds two phony commands, "visit notes" and "save file". After `M-x
+incant-install-helper`, `C-c v o` starts listening. `C-c v t` types a
+command instead, to try one without a microphone.
+
+If you already use phony, keep your rules as they are: `incant-mode`
+hears every `phony-defun` rule, including ones defined before incant.el
+loaded. It takes over `phony-recognition-engine` (for example from
+`talon`) and gives it back when turned off. To keep Talon as phony's
+engine, set `incant-phony-engine` to nil. incant.el needs phony 4.2.0
+or later and refuses to load with an older one.
 
 ### macOS
 

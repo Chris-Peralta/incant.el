@@ -9,9 +9,9 @@
 ;; release's SHA256SUMS is signed with Incant's key and names that
 ;; release, checks the archive against it and unpacks it into
 ;; `user-emacs-directory'.  Uses curl, tar, ssh-keygen and sha256sum or
-;; shasum, which Linux and macOS have.  Then
-;; `incant-setup-models' has incant download its models, each checked
-;; against a SHA-256 pinned in incant, and approve this Emacs.
+;; shasum, which Linux and macOS have.  Then `incant-setup-models' shows
+;; the models' URLs and, once the user agrees, has `incant model add'
+;; download them from Sherpa-ONNX's release and approves this Emacs.
 
 ;;; Code:
 
@@ -163,33 +163,59 @@ one the OS names, as Incant reads it, not a wrapper script that ran it."
         (string-remove-suffix " (deleted)" (file-symlink-p exe))
       (file-truename (expand-file-name invocation-name invocation-directory)))))
 
+;; The models incant model add downloads by default, from this release.
+(defconst incant--models-url "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")
+(defconst incant--command-model "sherpa-onnx-nemo-streaming-fast-conformer-ctc-en-480ms")
+(defconst incant--dictation-model "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")
+
 ;;;###autoload
 (defun incant-setup-models (&optional dictation callback)
-  "Have incant download the models it needs and approve this Emacs.
+  "Have incant download its models, once agreed to, and approve this Emacs.
 With DICTATION, also the dictation model.  Progress shows in the echo
 area.  CALLBACK, if given, gets nil once done, or an error string."
   (interactive (list (y-or-n-p "Also download the dictation model (470 MB, uses 1 GB of memory)? ")))
   (unless (file-executable-p incant-program)
     (user-error "incant: incant is not at %s; M-x incant-install-helper downloads it" incant-program))
-  (let ((buf (generate-new-buffer " *incant-setup*")))
-    (make-process
-     :name "incant-setup" :buffer buf :noquery t :connection-type 'pipe
-     :command `(,incant-program "setup" "-allow" ,(incant--emacs-executable)
-                                        ,@(when dictation '("-dictation")))
-     :filter (lambda (proc chunk)
-               (incant--lines proc chunk
-                               (lambda (line)
-                                 (with-current-buffer buf (insert line "\n"))
-                                 (message "incant: incant setup: %s" line))))
-     :sentinel (lambda (proc _)
-                 (unless (process-live-p proc)
-                   (let ((ok (eql (process-exit-status proc) 0))
-                         (out (with-current-buffer buf (string-trim (buffer-string)))))
-                     (kill-buffer buf)
-                     (if ok
-                         (message "incant: Incant is set up; M-x incant-on to start")
-                       (message "incant: incant setup failed: %s" out))
-                     (when callback (funcall callback (unless ok out)))))))))
+  (let* ((models (cons incant--command-model (when dictation (list incant--dictation-model))))
+         (urls (append (mapcar (lambda (m) (concat incant--models-url m ".tar.bz2")) models)
+                       (list (concat incant--models-url "silero_vad.onnx")))))
+    (if (not (y-or-n-p (format "incant model add downloads what it lacks of:\n  %s\nDownload? "
+                               (string-join urls "\n  "))))
+        (progn (message "incant: nothing downloaded")
+               (when callback (funcall callback "declined")))
+      (incant--setup-run
+       ;; Approved first, so a failed optional download leaves Emacs usable.
+       (cons (list "allow" (incant--emacs-executable))
+             (mapcar (lambda (m) (list "model" "add" "-yes" m)) models))
+       (lambda (err)
+         (if err
+             (message "incant: incant failed: %s" err)
+           (message "incant: Incant is set up; M-x incant-on to start"))
+         (when callback (funcall callback err)))))))
+
+(defun incant--setup-run (commands callback)
+  "Run incant with each of COMMANDS, a list of argument lists, in turn,
+showing each line it prints.  CALLBACK gets nil once all succeed, or the
+failing one's output."
+  (if (null commands)
+      (funcall callback nil)
+    (let ((buf (generate-new-buffer " *incant-setup*")))
+      (make-process
+       :name "incant-setup" :buffer buf :noquery t :connection-type 'pipe
+       :command (cons incant-program (car commands))
+       :filter (lambda (proc chunk)
+                 (incant--lines proc chunk
+                                 (lambda (line)
+                                   (with-current-buffer buf (insert line "\n"))
+                                   (message "incant: %s" line))))
+       :sentinel (lambda (proc _)
+                   (unless (process-live-p proc)
+                     (let ((ok (eql (process-exit-status proc) 0))
+                           (out (with-current-buffer buf (string-trim (buffer-string)))))
+                       (kill-buffer buf)
+                       (if ok
+                           (incant--setup-run (cdr commands) callback)
+                         (funcall callback (format "incant %s: %s" (string-join (car commands) " ") out))))))))))
 
 (provide 'incant-install)
 ;;; incant-install.el ends here
