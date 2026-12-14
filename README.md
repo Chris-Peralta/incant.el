@@ -59,12 +59,11 @@ a warning naming both. `(setopt incant-phony-engine nil)` before
 
 ## Installing
 
-phony and simulacrum, which it needs, are on no package archive, so
-install them first:
+phony (4.2.0 or later), which it needs, comes from
+[MELPA](https://melpa.org/#/getting-started), so add it to your archives
+and run `M-x package-refresh-contents` first. Then:
 
 ```elisp
-(use-package simulacrum :vc (:url "https://github.com/ErikPrantare/simulacrum.el"))
-(use-package phony :vc (:url "https://github.com/ErikPrantare/phony.el"))
 (use-package incant :vc (:url "https://github.com/Chris-Peralta/incant.el" :rev :newest))
 ```
 

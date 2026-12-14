@@ -4,11 +4,9 @@
 ;; otherwise defers loading until a key is pressed, and the phony
 ;; commands would not be defined.
 
-;; incant.el's dependencies are on no package archive: install them first.
-(use-package simulacrum
-  :vc (:url "https://github.com/ErikPrantare/simulacrum.el"))
-(use-package phony
-  :vc (:url "https://github.com/ErikPrantare/phony.el"))
+;; phony comes from MELPA.
+(with-eval-after-load 'package
+  (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t))
 
 (use-package incant
   :vc (:url "https://github.com/Chris-Peralta/incant.el" :rev :newest)

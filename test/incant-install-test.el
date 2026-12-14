@@ -56,6 +56,18 @@ BODY sees `dir', an empty install directory, `release', `root', and
     (should (null (funcall install)))
     (should (file-exists-p (expand-file-name "incant/incant" dir)))))
 
+(ert-deftest incant-install-unpacks-into-a-directory-under-home ()
+  "As `user-emacs-directory' names it, ~/.emacs.d/."
+  (incant-test-with-release #'identity
+    (let ((process-environment (cons (concat "HOME=" root) process-environment))
+          (default-directory root)
+          (result 'pending))
+      (incant--install '("incant-test.tar.gz") "~/emacs.d/" (lambda (e) (setq result e)))
+      (with-timeout (10 (error "install did not finish"))
+        (while (eq result 'pending) (accept-process-output nil 0.02)))
+      (should (null result))
+      (should (file-exists-p (expand-file-name "incant/incant" dir))))))
+
 (ert-deftest incant-install-refuses-an-archive-that-does-not-match ()
   (incant-test-with-release (lambda (sums) (replace-regexp-in-string "^[0-9a-f]\\{8\\}" "00000000" sums))
     (should (string-match-p "does not match" (funcall install)))

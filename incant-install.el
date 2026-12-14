@@ -97,7 +97,8 @@ and names release `incant-helper-version', else FAIL with why."
 CALLBACK gets nil on success or an error string.  Nothing is unpacked
 unless SHA256SUMS is signed with Incant's key and names the release
 incant.el pins, and every archive matches it."
-  (let* ((tmp (make-temp-file "incant-install" t))
+  (let* ((dir (expand-file-name dir))
+         (tmp (make-temp-file "incant-install" t))
          (sums (expand-file-name "SHA256SUMS" tmp))
          (finish (lambda (err) (delete-directory tmp t) (funcall callback err)))
          (fetch (lambda (name then)
@@ -141,10 +142,10 @@ incant.el pins, and every archive matches it."
 ;;;###autoload
 (defun incant-install-helper (dictation)
   "Download incant for this platform, then its models.
-With DICTATION, also the optional dictation model: 470 MB to download
+With DICTATION, also the optional dictation model: 480 MB to download
 and 1 GB of memory while listening."
   (interactive (progn (incant--platform)
-                      (list (y-or-n-p "Also download the dictation model (470 MB, uses 1 GB of memory)? "))))
+                      (list (y-or-n-p "Also download the dictation model (480 MB, uses 1 GB of memory)? "))))
   (let ((installed (locate-user-emacs-file (concat "incant/" incant--helper-file))))
     (incant--install
      (list (format "incant-%s.tar.gz" (incant--platform))) user-emacs-directory
@@ -173,7 +174,7 @@ one the OS names, as Incant reads it, not a wrapper script that ran it."
   "Have incant download its models, once agreed to, and approve this Emacs.
 With DICTATION, also the dictation model.  Progress shows in the echo
 area.  CALLBACK, if given, gets nil once done, or an error string."
-  (interactive (list (y-or-n-p "Also download the dictation model (470 MB, uses 1 GB of memory)? ")))
+  (interactive (list (y-or-n-p "Also download the dictation model (480 MB, uses 1 GB of memory)? ")))
   (unless (file-executable-p incant-program)
     (user-error "incant: incant is not at %s; M-x incant-install-helper downloads it" incant-program))
   (let* ((models (cons incant--command-model (when dictation (list incant--dictation-model))))
