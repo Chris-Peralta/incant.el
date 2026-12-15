@@ -106,9 +106,29 @@ BODY sees `dir', an empty install directory, `release', `root', and
   (let ((system-type 'gnu/linux)
         (system-configuration "aarch64-unknown-linux-gnu"))
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "asked"))))
-      (should (string-match-p "no helper is released"
+      (should (string-match-p "no released helper"
                               (cadr (should-error (call-interactively #'incant-install-helper)
                                                   :type 'user-error)))))))
+
+;; Guix and NixOS: exec of the released incant fails with "Doing vfork".
+(ert-deftest incant-install-refuses-a-linux-without-the-release-loader-before-asking ()
+  (let ((system-type 'gnu/linux)
+        (system-configuration "x86_64-unknown-linux-gnu")
+        (incant--release-loader "/nonexistent/ld-linux-x86-64.so.2"))
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (error "asked"))))
+      (should (string-match-p "missing.*Build Incant from source"
+                              (cadr (should-error (call-interactively #'incant-install-helper)
+                                                  :type 'user-error)))))))
+
+(ert-deftest incant-install-calls-back-once-when-the-callback-fails ()
+  (incant-test-with-release #'identity
+    (let ((calls nil))
+      (incant--install '("incant-test.tar.gz") dir
+                       (lambda (e) (push e calls) (error "setup failed")))
+      (with-timeout (10 (error "install did not finish"))
+        (while (null calls) (accept-process-output nil 0.02)))
+      (accept-process-output nil 0.2)
+      (should (equal calls '(nil))))))
 
 (defmacro incant-test-with-fake-incant (&rest body)
   "Run BODY with `incant-program' a script that records each run's

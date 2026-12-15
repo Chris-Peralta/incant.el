@@ -85,6 +85,13 @@ Emacs. It needs `curl`, `tar` and `ssh-keygen`, which Linux and macOS
 have. To run another Incant, such as a build of its source, set
 `incant-program`.
 
+If `M-x incant-install-helper` throws errors:
+- Build Incant from source by
+following [Incant's instructions](https://github.com/Chris-Peralta/incant#building-from-source).
+- Then set `incant-program` to the `incant` you installed and run `M-x
+incant-setup-models`. 
+- Errors reported on: Guix
+
 To change the model, run `incant model set NAME` in a shell (`incant
 model search` lists them): it swaps a running daemon's model with
 Emacs connected. A model or mode flag in `incant-args` (`-mode`,

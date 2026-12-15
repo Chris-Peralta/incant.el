@@ -36,13 +36,22 @@ without the v.  tools/incant-bin.sh reads it.")
 
 (defconst incant--released-platforms '("linux-x86_64" "darwin-arm64" "darwin-x86_64"))
 
+(defvar incant--release-loader "/lib64/ld-linux-x86-64.so.2"
+  "The dynamic loader used by Linux.")
+
+(defconst incant--build-from-source-url
+  "https://github.com/Chris-Peralta/incant#building-from-source")
+
 (defun incant--platform ()
   (let ((os (pcase system-type ('gnu/linux "linux") ('darwin "darwin")))
         (arch (car (split-string system-configuration "-"))))
     (let ((platform (format "%s-%s" os (if (equal arch "aarch64") "arm64" arch))))
       (unless (and os (member platform incant--released-platforms))
-        (user-error "incant: no helper is released for %s; build one from Incant's source"
-                    system-configuration))
+        (user-error "incant: there is no released helper for %s. Build Incant from source instead: %s"
+                    system-configuration incant--build-from-source-url))
+      (when (and (equal os "linux") (not (file-exists-p incant--release-loader)))
+        (user-error "incant: incant-install-helper can't run here because %s is missing. Build Incant from source instead: %s"
+                    incant--release-loader incant--build-from-source-url))
       platform)))
 
 (defun incant--install-call (command then fail &optional input)
@@ -100,7 +109,8 @@ incant.el pins, and every archive matches it."
   (let* ((dir (expand-file-name dir))
          (tmp (make-temp-file "incant-install" t))
          (sums (expand-file-name "SHA256SUMS" tmp))
-         (finish (lambda (err) (delete-directory tmp t) (funcall callback err)))
+         ;; Run outside the sentinel, so an error in CALLBACK is not taken for the install's.
+         (finish (lambda (err) (delete-directory tmp t) (run-at-time 0 nil callback err)))
          (fetch (lambda (name then)
                   (message "incant: downloading %s" name)
                   (incant--install-call
