@@ -353,6 +353,17 @@ member on its own line.  An alist is an object, a vector an array."
   "The slot a user's DICTIONARY, a symbol, is said through."
   (format "user-%s" dictionary))
 
+(defun incant-phony-user-dictionary (slot)
+  "The user's dictionary, a symbol, said through SLOT."
+  (intern (string-remove-prefix "user-" slot)))
+
+(defun incant-phony-normalize (text)
+  "TEXT as Incant writes what it hears: lower case, in words of letters,
+digits and apostrophes, any other character ending a word.  It keeps the
+match data, for callers such as `replace-regexp-in-string'."
+  (save-match-data
+    (string-join (split-string (downcase text) "[^[:alnum:]']+" t) " ")))
+
 (defun incant-phony--user-text (pattern grammar exported needs)
   "PATTERN, of a user's rule in GRAMMAR, as vocabulary text.  What it
 needs is added to NEEDS, a cons (RULES . DICTIONARIES): RULES an alist
@@ -362,7 +373,12 @@ cannot be said.  Throw `unsayable' with the reason when the vocabulary
 cannot say it."
   (incant-phony--text
    pattern
-   (lambda (s) (string-join (split-string (downcase s)) " "))
+   (lambda (s)
+     (let ((words (string-join (split-string (downcase s)) " ")))
+       (unless (equal words (incant-phony-normalize words))
+         (throw 'unsayable (format "\"%s\" is never heard, as Incant writes words of letters, digits and apostrophes: write \"%s\""
+                                   s (incant-phony-normalize s))))
+       words))
    (lambda (symbol) (incant-phony--user-reference symbol grammar exported needs))
    (lambda (alternatives)
      (let ((name (incant-phony--rule-name "user-alt/" alternatives)))

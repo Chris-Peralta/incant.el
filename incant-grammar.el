@@ -78,7 +78,7 @@ their names.")
       (setq v (alist-get k v)))))
 
 (defun incant-grammar-wake-phrase ()
-  (incant-grammar-normalize (or incant-wake-phrase (incant-grammar--get 'wake 'phrase))))
+  (incant-phony-normalize (or incant-wake-phrase (incant-grammar--get 'wake 'phrase))))
 
 (defvar incant-grammar--runtime-slots nil
   "Alist of (NAME-STRING . WORDS) for slots filled at runtime, such as \"emacs\".")
@@ -114,11 +114,13 @@ makes \"split right\" \"window right\"."
          (run-hooks 'incant-grammar-change-hook)))
 
 (defun incant-grammar--spoken (entry)
-  "How ENTRY, a word list entry, is said, after `incant-spoken-forms'."
-  (or (alist-get entry incant-spoken-forms nil nil #'equal)
+  "How ENTRY, a word list entry, is said, after `incant-spoken-forms',
+whose spoken forms are taken as Incant writes them."
+  (or (when-let* ((to (alist-get entry incant-spoken-forms nil nil #'equal)))
+        (incant-phony-normalize to))
       (seq-some (pcase-lambda (`(,from . ,to))
                   (and (string-prefix-p (concat from " ") entry)
-                       (concat to (substring entry (length from)))))
+                       (concat (incant-phony-normalize to) (substring entry (length from)))))
                 incant-spoken-forms)
       entry))
 
@@ -151,8 +153,8 @@ PROVIDERS: a list of the values of `incant-grammar--user-commands',
           (funcall of :rules)
           (mapcar (lambda (dictionary)
                     (cons (incant-phony-user-slot dictionary)
-                          (delete-dups (mapcar (lambda (entry) (incant-grammar-normalize (car entry)))
-                                               (phony-dictionary-alist dictionary)))))
+                          (delete "" (delete-dups (mapcar (lambda (entry) (incant-phony-normalize (car entry)))
+                                                          (phony-dictionary-alist dictionary))))))
                   (funcall of :dictionaries))
           (mapcan (lambda (c)
                     (when-let* ((mark (pcase (plist-get (cdr c) :anchors)
@@ -218,9 +220,6 @@ user's rules follow."
   "The templates that end a chain."
   (incant-grammar--get 'chain 'ends))
 
-(defun incant-grammar-normalize (text)
-  (string-join (split-string (downcase text)) " "))
-
 ;;;; Templates
 
 (defun incant-grammar--tokenize (template)
@@ -230,7 +229,7 @@ joined by single spaces."
     (while (string-match "{\\([^}]*\\)}\\|[][]\\|[^][{} \t\n]+" template start)
       (setq start (match-end 0))
       (push (if (match-beginning 1)
-                (concat "{" (incant-grammar-normalize (match-string 1 template)) "}")
+                (concat "{" (incant-phony-normalize (match-string 1 template)) "}")
               (match-string 0 template))
             tokens))
     (nreverse tokens)))
@@ -291,25 +290,35 @@ which the export reads."
   (incant-grammar-vocabulary)
   (let* ((modules (incant-phony-modules))
          (grammar (incant-compat-grammar modules t))
-         (key (and modules (list (car incant-grammar--cache) incant-grammar--runtime-tick
-                                 incant-spoken-forms (incant-grammar-wake-phrase)))))
-    ;; Without a command set there are no words of its to say.
-    (unless (or (not modules)
-                (and (eq grammar (car incant-grammar--synced)) (equal key (cdr incant-grammar--synced))))
+         (user (mapcan (pcase-lambda (`(,slot . ,_))
+                         (let ((dictionary (incant-phony-user-dictionary slot)))
+                           (when (incant-compat-dictionary-generation dictionary)
+                             (list (cons dictionary (phony-dictionary-alist dictionary))))))
+                       incant-grammar--user-slots))
+         (key (list modules (car incant-grammar--cache) incant-grammar--runtime-tick
+                    incant-spoken-forms (and modules (incant-grammar-wake-phrase)) user)))
+    (unless (and (eq grammar (car incant-grammar--synced)) (equal key (cdr incant-grammar--synced)))
       (cl-flet ((set (name alist)
                   (when (and (incant-compat-defined-p name grammar)
                              (eq (incant-compat-rule-type name grammar) 'dictionary))
                     (incant-compat-set-dictionary name alist grammar))))
-        (pcase-dolist (`(,name . ,entries) (incant-grammar-slots))
-          (set (incant-phony-symbol name)
-               (mapcar (lambda (entry)
-                         (cons (incant-grammar-normalize (incant-grammar--spoken entry)) entry))
-                       entries)))
-        (let ((wake (incant-grammar-wake-phrase)))
-          (set (incant-phony-symbol "wake") (list (cons wake wake))))
-        (dolist (name (incant-compat-rule-names grammar))
-          (when-let* ((literal (plist-get (incant-compat-rule-properties name grammar) :literal)))
-            (set name (list (cons (incant-grammar-normalize (incant-grammar--spoken literal)) literal))))))
+        (when modules
+          (pcase-dolist (`(,name . ,entries) (incant-grammar-slots))
+            (set (incant-phony-symbol name)
+                 (mapcar (lambda (entry)
+                           (cons (incant-phony-normalize (incant-grammar--spoken entry)) entry))
+                         entries)))
+          (let ((wake (incant-grammar-wake-phrase)))
+            (set (incant-phony-symbol "wake") (list (cons wake wake))))
+          (dolist (name (incant-compat-rule-names grammar))
+            (when-let* ((literal (plist-get (incant-compat-rule-properties name grammar) :literal)))
+              (set name (list (cons (incant-phony-normalize (incant-grammar--spoken literal)) literal))))))
+        (pcase-dolist (`(,dictionary . ,alist) user)
+          (when (eq (incant-compat-rule-type dictionary grammar) 'dictionary)
+            (incant-compat-set-dictionary
+             dictionary (mapcar (pcase-lambda (`(,words . ,value)) (cons (incant-phony-normalize words) value))
+                                alist)
+             grammar))))
       (setq incant-grammar--synced (cons grammar key)))
     grammar))
 
@@ -335,7 +344,22 @@ VOCABULARY, and the grammar it is of, as (AST . GRAMMAR), or nil."
   (let* ((grammar (incant-grammar--parse-grammar))
          (global-minor-modes (append (incant-grammar--modes vocabulary grammar) global-minor-modes)))
     (when-let* ((ast (incant-compat-parse-rule (split-string words) rule grammar #'downcase)))
-      (cons ast grammar))))
+      (cons (incant-grammar--written ast) grammar))))
+
+(defun incant-grammar--written (ast)
+  "AST with the words of each user's dictionary in it, as heard, put back
+as the dictionary writes them, so phony finds their values."
+  (pcase ast
+    ((and `(,dictionary ,heard)
+          (guard (and (stringp heard)
+                      (assoc (incant-phony-user-slot dictionary) incant-grammar--user-slots)
+                      (incant-compat-dictionary-generation dictionary))))
+     (list dictionary
+           (or (car (seq-find (lambda (entry) (equal (incant-phony-normalize (car entry)) heard))
+                              (phony-dictionary-alist dictionary)))
+               heard)))
+    (`(,type . ,arguments) (cons type (mapcar #'incant-grammar--written arguments)))
+    (_ ast)))
 
 (defun incant-grammar-sayings (name)
   "How to say the action or command NAME, in template order: each
@@ -491,7 +515,7 @@ for any an interactive rule or incant.el says too."
           (dolist (token (incant-grammar--tokenize text))
             (when (string-prefix-p "{" token)
               (let* ((literal (substring token 1 -1))
-                     (said (incant-grammar-normalize (incant-grammar--spoken literal))))
+                     (said (incant-phony-normalize (incant-grammar--spoken literal))))
                 (unless (or (equal said literal) (assoc said literals))
                   (push (cons said literal) literals))))))
         (setq incant-grammar--literals (cons key (nreverse literals)))))
@@ -551,10 +575,10 @@ renames.  The drop phrase and the chain's words are not renamed."
                                   (and (member (car slot) incant-grammar-base-names) (copy-sequence (cdr slot))))
                                 (incant-grammar-slots))))
          (rename (seq-keep (lambda (word)
-                             (let ((spoken (incant-grammar-normalize (incant-grammar--spoken word))))
+                             (let ((spoken (incant-phony-normalize (incant-grammar--spoken word))))
                                (unless (equal spoken word) (cons (intern word) spoken))))
                            (delete-dups words))))
-    `(,@(when incant-wake-phrase `((wake . ,(incant-grammar-normalize incant-wake-phrase))))
+    `(,@(when incant-wake-phrase `((wake . ,(incant-phony-normalize incant-wake-phrase))))
       ,@(when rename `((rename . ,rename))))))
 
 ;;;; The incant.el engine
@@ -568,6 +592,27 @@ times each had changed then.")
 `incant-grammar--user-generations'."
   (mapcar (lambda (dictionary) (cons dictionary (incant-compat-dictionary-generation dictionary)))
           (delete-dups (mapcan (lambda (c) (copy-sequence (plist-get (cdr c) :dictionaries))) commands))))
+
+(defun incant-grammar-dictionary-warnings (commands)
+  "Warnings of the entries of the dictionaries the user's COMMANDS use
+that are never heard: those with no words, and those said as an earlier
+entry is."
+  (mapcan (lambda (dictionary)
+            (let ((first nil) (warnings nil))
+              (dolist (entry (phony-dictionary-alist dictionary))
+                (let* ((said (incant-phony-normalize (car entry)))
+                       (earlier (cdr (assoc said first))))
+                  (cond
+                   ((string-empty-p said)
+                    (push (format "`%s': \"%s\" is never heard: it has no letters or digits" dictionary (car entry))
+                          warnings))
+                   (earlier
+                    (push (format "`%s': \"%s\" and \"%s\" are both said \"%s\"; saying it gives the value of \"%s\""
+                                  dictionary earlier (car entry) said earlier)
+                          warnings))
+                   (t (push (cons said (car entry)) first)))))
+              (nreverse warnings)))
+          (mapcar #'car (incant-grammar--generations commands))))
 
 (declare-function incant-parse-provider-refusal "incant-parse")
 

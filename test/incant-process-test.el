@@ -683,11 +683,14 @@ helper got, and `received' all of them."
        (should-not (string-search "<emacs>" line))))))
 
 (ert-deftest incant-log-keeps-the-helper-stderr ()
+  "A helper that fails is reported, and what it wrote is in the log."
   (incant-test-with-fresh-log
-   (incant-test-with-helper (list '((stderr . "model failed to load")) '((exit . 1)))
-     ;; stderr is its own pipe, so it can be read after the exit.
-     (incant-test--wait (lambda () (and (not (incant-running-p))
-                                         (string-search "model failed to load" (incant-test--log))))))))
+   (let ((messages (incant-test-messages
+                    (incant-test-with-helper (list '((stderr . "model failed to load")) '((exit . 1)))
+                      (incant-test--wait (lambda () (and (not (incant-running-p))
+                                                          (string-search "model failed to load" (incant-test--log)))))
+                      (incant-test--settle)))))
+     (should (seq-find (lambda (m) (string-search "helper exited unexpectedly (status 1)" m)) messages)))))
 
 (ert-deftest incant-log-drops-the-oldest-lines ()
   (incant-test-with-fresh-log
@@ -699,7 +702,9 @@ helper got, and `received' all of them."
                  (mapcar (lambda (i) `((stderr . ,(format "line %03d %s" i (make-string 40 ?x)))))
                          (number-sequence 1 200))
                  '(((exit . 0))))
-       (incant-test--wait (lambda () (string-search "line 200" (incant-test--log))))
+       (incant-test-messages
+        (incant-test--wait (lambda () (string-search "line 200" (incant-test--log))))
+        (incant-test--settle))
        (let ((log (incant-test--log)))
          (should (<= (length log) 2000))
          (should-not (string-search "line 001" log))

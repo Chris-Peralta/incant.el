@@ -213,6 +213,100 @@ left out with a warning, as phony would give it that provider."
       (incant-test-say "pick plum home")
       (should (equal (buffer-string) "home")))))
 
+(ert-deftest incant-a-users-dictionary-entry-is-said-as-incant-hears-it ()
+  "An entry with characters Incant never writes is said as the words it
+writes, and gives its value."
+  (phony-define-dictionary incant-test-terms '(("pseudo-device" . "pseudo-device") ("Kripke frame" . "K")))
+  (unwind-protect
+      (progn
+        (phony-defun incant-test-define ("define" (term incant-test-terms)) :interactive t (insert term))
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (incant-test-in-buffer
+          (incant-test-say "define pseudo device")
+          (incant-test-say "define kripke frame")
+          (should (equal (buffer-string) "pseudo-deviceK"))))
+    (phony-remove-rule 'incant-test-define)
+    (phony-remove-rule 'incant-test-terms)
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
+(ert-deftest incant-a-users-dictionary-entries-said-alike-are-warned-of ()
+  "Of two entries said alike, the first is heard, and the second is warned
+of."
+  (phony-define-dictionary incant-test-terms '(("pseudo-device" . "hyphen") ("pseudo device" . "space")
+                                               ("Kripke frame" . "K")))
+  (unwind-protect
+      (progn
+        (phony-defun incant-test-define ("define" (term incant-test-terms)) :interactive t (insert term))
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (should (member "`incant-test-terms': \"pseudo-device\" and \"pseudo device\" are both said \"pseudo device\"; saying it gives the value of \"pseudo-device\""
+                        (incant-parse-user-warnings (incant-compat-grammar))))
+        (should-not (seq-some (lambda (w) (string-search "Kripke" w))
+                              (incant-parse-user-warnings (incant-compat-grammar))))
+        (incant-test-in-buffer
+          (incant-test-say "define pseudo device")
+          (should (equal (buffer-string) "hyphen"))))
+    (phony-remove-rule 'incant-test-define)
+    (phony-remove-rule 'incant-test-terms)
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
+(ert-deftest incant-a-users-rule-with-a-word-incant-never-writes-is-left-out-alone ()
+  "A rule with a word Incant never writes is left out, saying what to
+write, and the command set's commands are still heard."
+  (phony-defun incant-test-mail ("open" "e-mail") :interactive t (insert "mail"))
+  (unwind-protect
+      (progn
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (should (member "incant.el leaves out `incant-test-mail': \"e-mail\" is never heard, as Incant writes words of letters, digits and apostrophes: write \"e mail\""
+                        (incant-parse-user-warnings (incant-compat-grammar))))
+        (should-not (incant-parse "open e mail" 'awake))
+        (should (incant-parse "pick apple" 'awake)))
+    (phony-remove-rule 'incant-test-mail)
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
+(ert-deftest incant-a-spoken-form-is-said-as-incant-writes-it ()
+  (let ((pick (incant-parse "pick apple" 'awake)))
+    (unwind-protect
+        (progn
+          (setopt incant-spoken-forms '(("pick" . "Go-Pick")))
+          (should (equal (incant-parse "go pick apple" 'awake) pick))
+          (should-not (incant-parse "pick apple" 'awake)))
+      (setopt incant-spoken-forms nil))))
+
+(ert-deftest incant-a-users-dictionary-entry-with-no-words-is-never-heard ()
+  (phony-define-dictionary incant-test-terms '(("++" . "inc") ("pseudo-device" . "pd")))
+  (unwind-protect
+      (progn
+        (phony-defun incant-test-define ("define" (term incant-test-terms)) :interactive t (insert term))
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (should (member "`incant-test-terms': \"++\" is never heard: it has no letters or digits"
+                        (incant-parse-user-warnings (incant-compat-grammar))))
+        (should-not (incant-parse "define" 'awake))
+        (incant-test-in-buffer
+          (incant-test-say "define pseudo device")
+          (should (equal (buffer-string) "pd"))))
+    (phony-remove-rule 'incant-test-define)
+    (phony-remove-rule 'incant-test-terms)
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
+(ert-deftest incant-a-users-command-runs-after-a-users-dictionary-is-removed ()
+  "Removing a dictionary a user's rule says, before incant.el syncs again,
+leaves the user's other commands running."
+  (phony-define-dictionary incant-test-terms '(("pseudo-device" . "pd")))
+  (phony-defun incant-test-define ("define" (term incant-test-terms)) :interactive t (insert term))
+  (phony-defun incant-test-greet ("greet") :interactive t (insert "hi"))
+  (unwind-protect
+      (progn
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (phony-remove-rule 'incant-test-terms)
+        (incant-grammar-sync-user (incant-compat-grammar) t)
+        (incant-test-in-buffer
+          (incant-test-say "greet")
+          (should (equal (buffer-string) "hi"))))
+    (phony-remove-rule 'incant-test-greet)
+    (phony-remove-rule 'incant-test-define)
+    (ignore-errors (phony-remove-rule 'incant-test-terms))
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
 (ert-deftest incant-a-provider-that-refers-to-its-interface-is-left-out ()
   "Without a command set's check too, a provider that refers to its own
 interface is left out, and the command set's grammar is still heard."

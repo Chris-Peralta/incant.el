@@ -253,10 +253,10 @@ base it was sent after, so a changed base sends each grammar again."
 the wake phrase as the commands that sleep and wake here, or nil."
   (let-alist result
     (let ((commands (incant-parse-lists .commands)))
-      (cond (.wake (list (incant-parse--state-command "wake" (incant-grammar-normalize text))))
+      (cond (.wake (list (incant-parse--state-command "wake" (incant-phony-normalize text))))
             (.sleep (append commands
                             (list (incant-parse--state-command
-                                   "sleep" (incant-grammar-normalize (incant-grammar--spoken "sleep now"))))))
+                                   "sleep" (incant-phony-normalize (incant-grammar--spoken "sleep now"))))))
             (t commands)))))
 
 (defun incant-parse--results (texts vocabulary &optional grammar)
@@ -505,10 +505,12 @@ vocabulary's interfaces that incant.el leaves out."
 
 (defun incant-parse-user-warnings (grammar &optional commands)
   "Warnings of the user's rules of GRAMMAR, COMMANDS as
-`incant-grammar-user-rules' gives them, that incant.el leaves out."
+`incant-grammar-user-rules' gives them, that incant.el leaves out, and
+of entries of their dictionaries never heard."
   (let ((commands (or commands (incant-grammar-user-rules grammar))))
     (append (incant-phony-left-out grammar commands)
-            (incant-parse-provider-warnings grammar))))
+            (incant-parse-provider-warnings grammar)
+            (incant-grammar-dictionary-warnings commands))))
 
 (defun incant-parse-user-overlap-warnings (commands callback)
   "Call CALLBACK with warnings of the user's rules COMMANDS, as
