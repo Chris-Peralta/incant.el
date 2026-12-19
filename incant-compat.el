@@ -77,6 +77,25 @@ MODULE."
   (cl-incf incant-compat-definitions-tick)
   (puthash name (cons module properties) incant-compat--properties))
 
+(defun incant-compat-forget ()
+  "Forget every rule incant.el defined."
+  (clrhash incant-compat--properties)
+  (cl-incf incant-compat-definitions-tick))
+
+(defvar incant-compat-define-functions nil
+  "Functions called with the name of each rule phony defines while
+`incant-compat-note-definitions' is on.")
+
+(defun incant-compat--added (rule grammar)
+  (when (eq grammar phony--default-grammar)
+    (run-hook-with-args 'incant-compat-define-functions (phony--rule-name rule))))
+
+(defun incant-compat-note-definitions (on)
+  "Run `incant-compat-define-functions' for each rule phony defines while ON."
+  (if on
+      (advice-add 'phony--add-rule :after #'incant-compat--added)
+    (advice-remove 'phony--add-rule #'incant-compat--added)))
+
 (defun incant-compat--place (rule grammar)
   "Place RULE, added to GRAMMAR, after the rules defined before it."
   (when (eq grammar phony--default-grammar)

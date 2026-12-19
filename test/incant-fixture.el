@@ -1,52 +1,141 @@
 ;;; incant-fixture.el --- A command set for incant.el's tests -*- lexical-binding: t -*-
 
-;; The smallest command set: three commands, one taking a word and one a
-;; basket, an interface a user may provide, built with the macros a
-;; command set uses, beside the base's words.
+;; The smallest command set, as doc/command-set.md describes one: a few
+;; commands, one taking a word and one a basket, an interface a user may
+;; provide, a slot filled at runtime, dictation and a vocabulary of its
+;; own for Lisp buffers, beside the base's words.  Its rules are plain
+;; phony; its vocabulary gives their meanings.
 
-(require 'incant-phony)
-(require 'incant-actions)
-(require 'incant-parse)
+(require 'phony)
 
-(incant-vocabulary-data
- :module incant-fixture
- :prefix "incant-fixture-"
- :version 1
- :parts (awake)
- :text (:command "prose" :field "text")
- :drop "cancel cancel"
- :sleep "sleep now"
- :chain (:separator "then" :ender "over" :vocabularies (awake))
- :wake (:phrase "wake up" :candidates ("wake up")))
+(phony-define-module incant-fixture)
 
-(incant-slot fruit :field "fruit"
-  "apple" "pear")
+;; The chain's words, said only where the vocabulary chains.
+(phony-defun incant-fixture-chain/separator "then" :module incant-fixture :interactive (incant-fixture-chain) nil)
+(phony-defun incant-fixture-chain/ender "over" :module incant-fixture :interactive (incant-fixture-chain) nil)
 
-(incant-rule basket (awake) :interface t :value incant-fixture--basket :field "basket"
+(phony-define-dictionary incant-fixture-fruit :module incant-fixture
+  '(("apple" . "apple") ("pear" . "pear")))
+
+;; Filled at runtime, from `incant-fixture-tools'.
+(phony-define-dictionary incant-fixture-tool :module incant-fixture nil)
+
+(phony-defun incant-fixture-basket/default ((fruit incant-fixture-fruit))
+  :module incant-fixture :interactive nil :mode (global incant-fixture-vocabulary-awake)
   fruit)
 
-(defun incant-fixture--basket (bindings)
-  "The fruit of a basket's BINDINGS."
-  (cdr (assoc "fruit" bindings)))
+(phony-define-interface incant-fixture-basket
+  :module incant-fixture :default incant-fixture-basket/default :mode (global incant-fixture-vocabulary-awake))
 
-(setf (alist-get 'incant-fixture-basket incant-provider-checks) #'stringp)
+;; Renamable literals: a dictionary of one entry each.
+(dolist (literal '("say hello" "plant" "pick" "use" "dictation mode" "command mode" "eval now" "lisp mode"))
+  (eval `(phony-define-dictionary ,(intern (concat "incant-fixture-literal/" (string-replace " " "-" literal)))
+           :module incant-fixture '((,literal . ,literal)))
+        t))
 
-(incant-template awake ("say hello"))
-(incant-template awake ("plant" fruit))
-(incant-template awake ("pick" basket))
+(defmacro incant-fixture--template (part name &rest pattern)
+  "A template of PART named NAME matching PATTERN, (BINDING RULE) pairs,
+whose value is its bindings."
+  `(phony-defun ,(intern (format "incant-fixture-%s/%s" part name)) ,pattern
+     :module incant-fixture :interactive (,(intern (format "incant-fixture-vocabulary-%s" part)))
+     (list ,@(mapcar (lambda (p) `(cons ,(symbol-name (car p)) ,(car p))) pattern))))
 
-(incant-define-command "say hello" ()
-  "Type hello."
-  (insert "hello"))
+(incant-fixture--template awake say-hello (said incant-fixture-literal/say-hello))
+(incant-fixture--template awake plant-fruit (said incant-fixture-literal/plant) (fruit incant-fixture-fruit))
+(incant-fixture--template awake pick-basket (said incant-fixture-literal/pick) (basket incant-fixture-basket))
+(incant-fixture--template awake use-tool (said incant-fixture-literal/use) (tool incant-fixture-tool))
+(incant-fixture--template awake dictation-mode (said incant-fixture-literal/dictation-mode))
+(incant-fixture--template awake lisp-mode (said incant-fixture-literal/lisp-mode))
+(incant-fixture--template dictation command-mode (said incant-fixture-literal/command-mode))
+(incant-fixture--template dictation text (text phony--builtin-phrase))
+(incant-fixture--template lispwords eval-now (said incant-fixture-literal/eval-now))
 
-(incant-define-command "plant" (&key fruit)
-  "Type FRUIT."
-  (insert fruit))
+(defvar incant-fixture-tools '("saw")
+  "The words of the tool slot.")
 
-(incant-define-command "pick" (&key basket)
-  "Type the fruit of BASKET, the basket's bindings or what a user's
-provider gave."
-  (insert (or (incant-parse-provided basket) (incant-fixture--basket basket))))
+(defvar incant-fixture-fruits '("apple" "pear")
+  "The words of the fruit slot.")
+
+(define-minor-mode incant-fixture-shed-mode
+  "While on, the tool slot holds a hammer too."
+  :global t)
+
+(defun incant-fixture--tools ()
+  (if incant-fixture-shed-mode (cons "hammer" incant-fixture-tools) incant-fixture-tools))
+
+(defvar incant-fixture--services nil
+  "What incant.el gave `incant-fixture-start'.")
+
+(defun incant-fixture-start (services)
+  (setq incant-fixture--services services))
+
+(defun incant-fixture-stop ()
+  (setq incant-fixture--services nil))
+
+(defun incant-fixture-run (command done)
+  "Run COMMAND, then call DONE."
+  (let ((basket (plist-get command :basket)))
+    (pcase (plist-get command :command)
+      ("say hello" (insert "hello"))
+      ("plant" (insert (plist-get command :fruit)))
+      ;; A user's provider gives (:provided . VALUE); the default its bindings.
+      ("pick" (insert (if (eq (car-safe basket) :provided) (cdr basket) (cdr (assoc "fruit" basket)))))
+      ("use" (insert (plist-get command :tool)))
+      ("dictation mode" (funcall (plist-get incant-fixture--services :set-speech-mode) 'dictation))
+      ("command mode" (funcall (plist-get incant-fixture--services :set-speech-mode) 'command))
+      ("prose" (insert (plist-get command :text)))
+      ("eval now" (insert "evaluated"))
+      ("lisp mode" (emacs-lisp-mode))
+      (name (user-error "no command %s" name))))
+  (funcall done nil)
+  #'incant-fixture-run)
+
+(defvar incant-fixture-command-set
+  (list :contract 1
+        :vocabulary
+        '(:module incant-fixture
+          :prefix "incant-fixture-"
+          :rules ((incant-fixture-chain/separator)
+                  (incant-fixture-chain/ender)
+                  (incant-fixture-fruit :field "fruit")
+                  (incant-fixture-tool :field "tool")
+                  (incant-fixture-basket/default :provider-of incant-fixture-basket)
+                  (incant-fixture-basket :provider incant-fixture-basket/default :field "basket")
+                  (incant-fixture-literal/say-hello :literal "say hello")
+                  (incant-fixture-literal/plant :literal "plant")
+                  (incant-fixture-literal/pick :literal "pick")
+                  (incant-fixture-literal/use :literal "use")
+                  (incant-fixture-literal/dictation-mode :literal "dictation mode")
+                  (incant-fixture-literal/command-mode :literal "command mode")
+                  (incant-fixture-literal/eval-now :literal "eval now")
+                  (incant-fixture-literal/lisp-mode :literal "lisp mode")
+                  (incant-fixture-awake/say-hello)
+                  (incant-fixture-awake/plant-fruit)
+                  (incant-fixture-awake/pick-basket)
+                  (incant-fixture-awake/use-tool)
+                  (incant-fixture-awake/dictation-mode)
+                  (incant-fixture-awake/lisp-mode)
+                  (incant-fixture-dictation/command-mode)
+                  (incant-fixture-dictation/text)
+                  (incant-fixture-lispwords/eval-now))
+          :version 1
+          :parts (awake dictation lispwords)
+          :mixes ((lisp lispwords awake))
+          :text (:command "prose" :field "text")
+          :drop "cancel cancel"
+          :sleep "sleep now"
+          :chain (:separator "then" :ender "over" :vocabularies (awake lisp)
+                  :ends ("{dictation mode}" "{command mode}"))
+          :wake (:phrase "wake up" :candidates ("wake up")))
+        :run #'incant-fixture-run
+        :start #'incant-fixture-start
+        :stop #'incant-fixture-stop
+        :slots '(("tool" . incant-fixture--tools) ("fruit" . (lambda () incant-fixture-fruits)))
+        :slot-candidates (lambda () (unless incant-fixture-shed-mode
+                                      (list (list (cons "tool" (cons "hammer" incant-fixture-tools))))))
+        :vocabulary-function (lambda () (and (derived-mode-p 'emacs-lisp-mode) 'lisp))
+        :provider-check '((incant-fixture-basket . stringp))
+        :record (lambda (dir) (let ((text (buffer-string))) (with-temp-file (expand-file-name "fixture.txt" dir) (insert text))))))
 
 (provide 'incant-fixture)
 ;;; incant-fixture.el ends here

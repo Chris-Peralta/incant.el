@@ -6,8 +6,8 @@
 
 ;; The helper parses each phrase into commands: for each, the template
 ;; it matched, its parts and values, and the meanings the vocabulary
-;; gives them.  This reads them into the plists the dispatch runs, with
-;; the reader the command set gives, `incant-parse-read-function'.  Words
+;; gives them.  This reads them into the plists the dispatch runs, as
+;; the command set takes them.  Words
 ;; typed rather than heard are parsed by a helper of their own, started
 ;; with -parse-only, which loads no model and opens no microphone.  The
 ;; helper hears the sleep words and the wake phrase itself; a parse of
@@ -51,7 +51,7 @@ one, else nil."
 (defun incant-parse-value (ref value &optional words)
   "VALUE of a capture of the list or rule REF, said as WORDS, as a command
 set's reader takes it: a rule's as its bindings, a base list's entry as
-the vocabulary's word for it, however it was said, any other as it is,
+the value the base gives it, however it was said, any other as it is,
 and a user's provider's as (:provided . ITS-VALUE), which
 `incant-parse-provided' reads.  A provider's that is no longer REF's,
 heard in a grammar sent before it changed, is a `user-error'."
@@ -76,8 +76,7 @@ heard in a grammar sent before it changed, is a `user-error'."
      ((and (consp value) (assq 'alt value))
       (incant-parse--bindings (alist-get 'parts value) (alist-get 'values value)))
      (table
-      (let ((value (if (and (eq table 'numbers) (stringp value)) (string-to-number value) value)))
-        (symbol-name (car (rassoc value (incant-grammar--get table))))))
+      (if (and (eq table 'numbers) (stringp value)) (string-to-number value) value))
      (t value))))
 
 (defun incant-parse--bindings (parts values)
@@ -104,38 +103,33 @@ place, as an alist from each capture's name to its part."
                     (.capture (list (cons .capture part))))))
           parts))
 
-(defun incant-parse-binding (capture command)
-  "The CAPTURE of COMMAND as (REF . VALUE): REF the list or rule it is of
-and VALUE as `incant-parse-value' reads it."
+(defun incant-parse--read (command)
+  "COMMAND as a command set's `:run' takes it, after the action or command
+it names: each field as a keyword and its capture's value, then
+:captures, each capture of its own level as (NAME REF . VALUE), and
+:meanings, as the helper gave them.  Base values are as the base gives
+them: a letter's character, a number's or ordinal's integer."
   (let-alist command
-    (let ((part (cdr (assoc capture (incant-parse-captures .parts)))))
-      (cons (alist-get 'ref part)
-            (incant-parse-value (alist-get 'ref part) (alist-get (intern capture) .values) (alist-get 'words part))))))
-
-(defun incant-parse--fields (command)
-  "COMMAND's fields, each a keyword and its capture's value."
-  (let-alist command
-    (mapcan (pcase-lambda (`(,field . ,capture))
-              (list (intern (format ":%s" field)) (cdr (incant-parse-binding capture command))))
-            .meanings.fields)))
-
-(defvar incant-parse-read-function #'incant-parse--fields
-  "Function of a command the helper parsed, giving the plist that follows
-the :action or :command naming it: an action's targets and either's
-fields.  It signals a `user-error' for words it cannot read.  A command
-set reads them by its meanings; by default each field is its capture's
-value, as `incant-parse-binding' reads it.")
+    (let ((captures (mapcar (pcase-lambda (`(,name . ,part))
+                              (cons name (cons (alist-get 'ref part)
+                                               (incant-parse-value (alist-get 'ref part)
+                                                                   (alist-get (intern name) .values)
+                                                                   (alist-get 'words part)))))
+                            (incant-parse-captures .parts))))
+      (append (mapcan (pcase-lambda (`(,field . ,capture))
+                        (list (intern (format ":%s" field)) (cddr (assoc capture captures))))
+                      .meanings.fields)
+              (list :captures captures :meanings .meanings)))))
 
 (defun incant-parse-command (said)
   "The command SAID, one of a parse's commands: ((words . WORDS) (command
 . COMMAND)), as (WORDS . PLIST), PLIST nil when it means nothing.  A
 user's phony rule is (:phony t :rule RULE :words WORDS), and a command
-whose words `incant-parse-read-function' cannot read is (:refused t
+whose words cannot be read is (:refused t
 :message MESSAGE).  Otherwise COMMAND's meanings say what it is: (:action
 A . READ) when they name an action A, else (:command C . READ), C the
 words that name it, such as \"scratch that\" or \"scroll up\".  READ is
-what `incant-parse-read-function' gives: (:command \"scroll up\" :count
-3)."
+what `incant-parse--read' gives: (:command \"scroll up\" :count 3)."
   (let-alist said
     (cons .words
           (condition-case err
@@ -151,9 +145,9 @@ what `incant-parse-read-function' gives: (:command \"scroll up\" :count
                                              (incant-grammar--user-active)))))
           (list :phony t :rule rule :words words)))
        ;; The helper's drop phrase is no grammar's.
-       ((and (equal .id "drop") (not .grammar)) (list :command "cancel cancel"))
-       (.meanings.action (cons :action (cons .meanings.action (funcall incant-parse-read-function command))))
-       (.meanings.command (cons :command (cons .meanings.command (funcall incant-parse-read-function command))))))))
+       ((and (equal .id "drop") (not .grammar)) (list :drop t))
+       (.meanings.action (cons :action (cons .meanings.action (incant-parse--read command))))
+       (.meanings.command (cons :command (cons .meanings.command (incant-parse--read command))))))))
 
 (defun incant-parse-lists (value)
   "VALUE, read from JSON with arrays as vectors, with them as lists."
@@ -534,4 +528,5 @@ installed."
     (funcall callback nil)))
 
 (provide 'incant-parse)
+
 ;;; incant-parse.el ends here

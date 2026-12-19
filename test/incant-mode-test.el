@@ -14,13 +14,16 @@
 (defun incant-test-end () "End `incant-test-say'." (interactive))
 (define-key global-map [incant-test-end] #'incant-test-end)
 
-(defun incant-test-say (text)
+(defun incant-test-say (text &optional keys)
   "Run TEXT through `incant-execute' from a timer, as a process filter
-would, then let the command loop run what it queued."
+would, then let the command loop run what it queued, then KEYS."
   (let ((done nil))
     (run-at-time 0 nil (lambda () (unwind-protect (incant-execute text) (setq done t))))
     (while (not done) (accept-process-output nil 0.01))
-    (execute-kbd-macro [incant-test-end])))
+    (execute-kbd-macro (vconcat keys [incant-test-end]))))
+
+(setq incant-command-set 'incant-fixture)
+(incant-command-set--start)
 
 (defmacro incant-test-in-buffer (&rest body)
   "Run BODY in a selected empty buffer, incant.el awake."
@@ -42,6 +45,84 @@ would, then let the command loop run what it queued."
   (incant-test-in-buffer
     (incant-test-say "say hello then plant pear")
     (should (equal (buffer-string) "hellopear"))))
+
+(ert-deftest incant-repeat-after-a-chain-says-its-last-command-again ()
+  (incant-test-in-buffer
+    (incant-test-say "say hello then plant pear" (kbd "C-x z"))
+    (should (equal (buffer-string) "hellopearpear"))))
+
+(ert-deftest incant-a-slot-function-that-fails-leaves-commands-heard ()
+  (incant-test-in-buffer
+    (let ((incant--slot-providers (list (cons "broken" (lambda () (error "Broke"))))))
+      (incant-test-say "plant apple")
+      (should (equal (buffer-string) "apple")))))
+
+(ert-deftest incant-the-drop-phrase-is-ignored-and-runs-nothing ()
+  (incant-test-in-buffer
+    (let ((results nil))
+      (incant-test-with-run (lambda (&rest _) (error "Ran"))
+        (let ((incant-command-functions (list (lambda (text result) (push (list text result) results)))))
+          (incant-execute "cancel cancel"
+                          [((words . "cancel cancel") (command (id . "drop") (parts . []) (values)))])
+          (execute-kbd-macro [incant-test-end])))
+      (should (equal results '(("cancel cancel" ignored)))))))
+
+(ert-deftest incant-describe-key-reads-a-queued-voice-event ()
+  (incant-test-in-buffer
+    (let ((unread-command-events nil))
+      (incant--say-later "plant apple")
+      (let ((event (car unread-command-events)))
+        (should (equal (posn-point (event-start event)) (point)))
+        (save-window-excursion
+          (describe-key (vector event))
+          (with-current-buffer (help-buffer)
+            (should (string-search "incant-say" (buffer-string)))))))))
+
+(defmacro incant-test-with-run (run &rest body)
+  "Run BODY with RUN as the command set's `:run'."
+  (declare (indent 1))
+  `(let ((incant-command-set--running (plist-put (copy-sequence incant-command-set--running) :run ,run)))
+     ,@body))
+
+(ert-deftest incant-a-chain-waits-for-each-command-to-call-back ()
+  (incant-test-in-buffer
+    (let ((waiting nil))
+      (incant-test-with-run (lambda (command done) (push (cons command done) waiting) nil)
+        (incant-test-say "say hello then plant pear")
+        (should (equal (mapcar (lambda (w) (plist-get (car w) :command)) waiting) '("say hello")))
+        (funcall (cdr (pop waiting)) nil)
+        (execute-kbd-macro [incant-test-end])
+        (should (equal (mapcar (lambda (w) (plist-get (car w) :command)) waiting) '("plant")))))))
+
+(ert-deftest incant-a-chain-ends-when-its-command-set-stopped-before-it-called-back ()
+  (incant-test-in-buffer
+    (let ((waiting nil))
+      (incant-test-with-run (lambda (command done) (push (cons command done) waiting) nil)
+        (incant-test-say "say hello then plant pear"))
+      (funcall (cdr (pop waiting)) nil)
+      (execute-kbd-macro [incant-test-end])
+      (should (equal (buffer-string) "")))))
+
+(ert-deftest incant-a-chain-stops-at-a-command-that-calls-back-refused ()
+  (incant-test-in-buffer
+    (let ((waiting nil) (messages nil))
+      (incant-test-with-run (lambda (command done) (push (cons command done) waiting) nil)
+        (incant-test-say "say hello then plant pear")
+        (cl-letf (((symbol-function 'message) (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+          (funcall (cdr (pop waiting)) '(user-error "Not now")))
+        (execute-kbd-macro [incant-test-end])
+        (should-not waiting)
+        (should (member "incant: Not now (command 1 of 2; 1 dropped)" messages))))))
+
+(ert-deftest incant-a-command-that-calls-back-any-error-is-reported-refused ()
+  (incant-test-in-buffer
+    (let ((reports nil) (messages nil))
+      (incant-test-with-run (lambda (_command done) (funcall done '(error "Boom")) nil)
+        (let ((incant-command-functions (list (lambda (text result) (push (list text result) reports)))))
+          (cl-letf (((symbol-function 'message) (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+            (incant-test-say "plant apple"))))
+      (should (equal reports '(("plant apple" failed))))
+      (should (member "incant: Boom" messages)))))
 
 (defmacro incant-test-with-basket (provider &rest body)
   "Run BODY with PROVIDER, a user's `phony-defun' of the fixture's
@@ -185,11 +266,84 @@ command's words, and not of one with words of its own."
                       (buffer-enable-undo)
                       (incant-run-command "hello there")
                       (prin1 (list incant-mode phony-recognition-engine (buffer-string)))
-                      (incant-undo)
+                      ;; As the command loop would after it.
+                      (undo-boundary)
+                      (undo)
                       (prin1 (buffer-string))
                       (incant-mode -1)
                       (prin1 (list incant-mode phony-recognition-engine))))))
     (should (string-suffix-p "(t incant \"hello\")\"\"(nil nil)" (string-trim out)))))
+
+(ert-deftest incant-a-missing-command-set-warns-and-leaves-the-users-rules ()
+  (let ((out (incant-test-batch
+              '(progn (require 'incant)
+                      (setq incant-command-set 'incant-no-such-set)
+                      (advice-add 'incant-on :override #'ignore)
+                      (cl-letf (((symbol-function 'display-warning)
+                                 (lambda (_type msg &rest _) (princ msg) (terpri))))
+                        (incant-mode 1))
+                      (prin1 (list incant-mode phony-recognition-engine))))))
+    (should (string-search "no command set" out))
+    (should (string-suffix-p "(t incant)" (string-trim out)))))
+
+(ert-deftest incant-a-command-set-switched-off-leaves-only-the-users-rules ()
+  (let ((heard (lambda (&rest before)
+                 (incant-test-batch
+                  `(progn (require 'incant)
+                          (advice-add 'incant-on :override #'ignore)
+                          (phony-defun incant-test-hello "hello there" :interactive t (insert "hello"))
+                          ,@before
+                          (setopt incant-command-set nil)
+                          (prin1 (incant-grammar-protocol-vocabulary 'awake)))))))
+    (should (equal (funcall heard '(setopt incant-command-set 'incant-fixture) '(incant-mode 1))
+                   (funcall heard '(incant-mode 1))))))
+
+(ert-deftest incant-a-rule-a-command-set-defines-once-started-is-heard-with-another-engine ()
+  (let ((out (incant-test-batch
+              '(progn (require 'incant)
+                      (require 'incant-fixture)
+                      (advice-add 'incant-on :override #'ignore)
+                      (let* ((vocabulary (plist-get incant-fixture-command-set :vocabulary))
+                             (rules (plist-get vocabulary :rules)))
+                        (setq incant-fixture-command-set
+                              (plist-put incant-fixture-command-set :vocabulary
+                                         (lambda () (plist-put (copy-sequence vocabulary) :rules rules))))
+                        (setopt incant-phony-engine nil incant-command-set 'incant-fixture)
+                        (incant-mode 1)
+                        (setq rules (append rules '((incant-fixture-awake/greet))))
+                        (incant-fixture--template awake greet (said incant-fixture-literal/say-hello) (fruit incant-fixture-fruit))
+                        (prin1 (mapcar (lambda (template) (alist-get 'id template))
+                                       (alist-get 'templates (incant-grammar-protocol-vocabulary 'awake)))))))))
+    (should (string-search "\"{say hello} <fruit>\"" out))))
+
+(ert-deftest incant-a-command-set-that-fails-to-stop-still-turns-the-mode-off ()
+  (let ((out (incant-test-batch
+              '(progn (require 'incant)
+                      (require 'incant-fixture)
+                      (advice-add 'incant-on :override #'ignore)
+                      (setq incant-fixture-command-set
+                            (plist-put incant-fixture-command-set :stop (lambda () (error "Stop broke"))))
+                      (setopt incant-command-set 'incant-fixture)
+                      (incant-mode 1)
+                      (cl-letf (((symbol-function 'display-warning)
+                                 (lambda (_type msg &rest _) (princ msg) (terpri))))
+                        (incant-mode -1))
+                      (prin1 (list incant-mode incant-loop--events-mode
+                                   (and (memq 'incant--after-command post-command-hook) t)))))))
+    (should (string-search "Stop broke" out))
+    (should (string-suffix-p "(nil nil nil)" (string-trim out)))))
+
+(ert-deftest incant-a-command-set-with-no-run-warns ()
+  (let ((out (incant-test-batch
+              '(progn (require 'incant)
+                      (require 'incant-fixture)
+                      (advice-add 'incant-on :override #'ignore)
+                      (setq incant-fixture-command-set (map-delete incant-fixture-command-set :run))
+                      (setopt incant-command-set 'incant-fixture)
+                      (cl-letf (((symbol-function 'display-warning)
+                                 (lambda (_type msg &rest _) (princ msg) (terpri))))
+                        (incant-mode 1))))))
+    (should (string-search "has no :run" out))))
 
 (ert-deftest incant-every-file-loads-on-its-own ()
   (dolist (file (directory-files (file-name-directory (locate-library "incant")) nil "\\`[a-z].*\\.el\\'"))

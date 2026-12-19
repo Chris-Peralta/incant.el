@@ -6,14 +6,14 @@
 
 ;; A command set defines its grammar with phony: each slot is a
 ;; dictionary, each rule and template a procedure rule, in the module
-;; `incant-vocabulary-data' names.  Its definitions are written with
-;; the macros here, which keep incant.el's properties of each rule in
-;; `incant-compat'.  `incant-phony-vocabulary' builds the vocabulary
-;; Emacs sends the helper, and `incant-phony-write' writes it to the
-;; file the Go tests, the bake-off and `testaudio' read.
+;; its vocabulary names, and gives the meanings of each rule in its
+;; vocabulary, as doc/command-set.md describes; `incant-phony-use'
+;; keeps them in `incant-compat'.  `incant-phony-vocabulary' builds the
+;; vocabulary Emacs sends the helper, and `incant-phony-write' writes it
+;; to the file the Go tests, the bake-off and `testaudio' read.
 ;;
 ;; A vocabulary part (awake, code-scopes, dictation) is a
-;; pseudo-mode, `incant-vocabulary-PART': its templates are
+;; pseudo-mode, PREFIXvocabulary-PART: its templates are
 ;; interactive under it, and its rules name it among their modes,
 ;; besides `global', which keeps them always active.  A rule that
 ;; differs between parts has a version per part, each contributing to
@@ -26,17 +26,11 @@
 ;; parts from its modes, and leaves out the templates and versions a
 ;; disabled module holds, which phony makes neither interactive nor
 ;; contributing.  A plain rule there is exported still, since phony's
-;; grammar may still refer to it.
-;; The macros record in `incant-compat' only what phony has no place
-;; for: the meanings, which dictionaries are renamable literals,
-;; `:copy-of' and `:plain'.  A rule they recorded is the vocabulary's;
-;; any other the user's.
+;; grammar may still refer to it.  A rule the vocabulary gives meanings
+;; is the command set's; any other the user's.
 ;;
-;; Each rule and template binds every element of its pattern and
-;; evaluates to its bindings, as the target reader reads them, so a
-;; user's rule that says a target gets it as incant.el reads one.  The
-;; helper parses what is said; phony parses only a user's rule, from
-;; the words the helper gives it.
+;; The helper parses what is said; phony parses only a user's rule,
+;; from the words the helper gives it.
 ;;
 ;; A renamable literal is a dictionary of one entry, which
 ;; `incant-grammar' fills with the literal as said now.
@@ -53,241 +47,72 @@
 :parts, :letters, :ordinals, :numbers, :drop, :sleep (the base's sleep
 words), :chain, :mixes, :wake and :text (the meaning of free words).")
 
-(eval-and-compile
-  (defvar incant-phony--set nil
-    "(PREFIX . MODULE) of the command set whose definitions follow: the
-prefix of its phony rules' names, a string, and the phony module they
-are in.  `incant-vocabulary-data' sets it.")
+(defvar incant-phony--set nil
+  "(PREFIX . MODULE) of the command set in use: the prefix of its phony
+rules' names, a string, and the phony module they are in.
+`incant-phony-use' sets it.")
 
-  (defun incant-phony--prefix ()
-    (or (car incant-phony--set)
-        (error "incant: no command set; `incant-vocabulary-data' names one first")))
+(defun incant-phony--prefix ()
+  (or (car incant-phony--set)
+      (error "incant: no command set is in use")))
 
-  (defun incant-phony-module ()
-    "The phony module of the command set's definitions."
-    (or (cdr incant-phony--set)
-        (error "incant: no command set; `incant-vocabulary-data' names one first"))))
+(defun incant-phony-module ()
+  "The phony module of the command set's definitions."
+  (or (cdr incant-phony--set)
+      (error "incant: no command set is in use")))
 
 (defun incant-phony-modules ()
   "The command set's phony modules: none before one is named."
   (and incant-phony--set (list (incant-phony-module))))
 
-(defmacro incant-vocabulary-data (&rest plist)
-  "Set the vocabulary's settings that are not rules to PLIST, and name the
-command set the definitions that follow are of: its phony module,
-:module, and the prefix of its rules' names, :prefix, a string.  See
-`incant-phony--data' for the rest.  The chain's separator and ender
-become commands of their own, under `incant-chain', which only the
-parse uses: a chain is commands, separators and enders in an order
-`incant-grammar' allows."
-  (let* ((chain (plist-get plist :chain))
-         (module (or (plist-get plist :module) (error "incant-vocabulary-data: no :module")))
-         (prefix (or (plist-get plist :prefix) (error "incant-vocabulary-data: no :prefix")))
-         (separator (intern (concat prefix "chain/separator")))
-         (ender (intern (concat prefix "chain/ender"))))
-    `(progn
-       (eval-and-compile (setq incant-phony--set '(,prefix . ,module)))
-       (phony-define-module ,module)
-       (setq incant-phony--data ',plist)
-       (incant-compat-define ',separator nil ',module)
-       (phony-defun ,separator ,(plist-get chain :separator)
-         :module ,module :interactive (incant-chain)
-         nil)
-       (incant-compat-define ',ender nil ',module)
-       (phony-defun ,ender ,(plist-get chain :ender)
-         :module ,module :interactive (incant-chain)
-         nil))))
+(defvar incant-phony--vocabulary nil
+  "The vocabulary `incant-phony-use' exports, a plist or a function
+giving one, or nil.")
+
+(defun incant-phony--vocabulary ()
+  (if (functionp incant-phony--vocabulary) (funcall incant-phony--vocabulary) incant-phony--vocabulary))
+
+(defun incant-phony-use (vocabulary)
+  "Export VOCABULARY, a command set's, or with nil none: a plist, or a
+function giving one, of its phony :module, the :prefix of its rules'
+names, its :rules, an alist of each rule's name and meanings oldest
+first, with :module for a rule in a module of its own, and the settings
+`incant-phony--data' lists.  A function is called again for the rules
+of each phony definition; the settings are read once, here."
+  (incant-compat-forget)
+  (setq incant-phony--vocabulary vocabulary)
+  (incant-compat-note-definitions vocabulary)
+  (let ((plist (incant-phony--vocabulary)))
+    (setq incant-phony--set (and plist (cons (plist-get plist :prefix) (plist-get plist :module)))
+          incant-phony--data plist)
+    (pcase-dolist (`(,name . ,properties) (plist-get plist :rules))
+      (incant-compat-define name properties (or (plist-get properties :module) (plist-get plist :module))))))
+
+(defun incant-phony--defined (name)
+  "Record the meanings of the rule NAME phony just defined, when the
+vocabulary `incant-phony-use' exports has it."
+  (when-let* ((plist (and incant-phony--vocabulary
+                          (with-demoted-errors "incant: the vocabulary: %S" (incant-phony--vocabulary))))
+              (entry (assq name (plist-get plist :rules))))
+    (incant-compat-define name (cdr entry) (or (plist-get (cdr entry) :module) (plist-get plist :module)))))
+
+(add-hook 'incant-compat-define-functions #'incant-phony--defined)
 
 (defun incant-phony-data (key)
-  "The vocabulary setting KEY, from `incant-vocabulary-data'."
+  "The vocabulary setting KEY, from `incant-phony-use'."
   (plist-get incant-phony--data key))
 
-(eval-and-compile
-  (defun incant-phony-symbol (name)
-    "The phony rule for the slot or rule NAME, a string or symbol."
-    (intern (format "%s%s" (incant-phony--prefix) name)))
+(defun incant-phony-symbol (name)
+  "The phony rule for the slot or rule NAME, a string or symbol."
+  (intern (format "%s%s" (incant-phony--prefix) name)))
 
-  (defun incant-phony-literal-symbol (literal)
-    "The phony dictionary for the renamable LITERAL, a string."
-    (intern (format "%sliteral/%s" (incant-phony--prefix) (string-replace " " "-" literal))))
+(defun incant-phony-part-mode (part)
+  "The pseudo-mode of the vocabulary PART, a symbol: PREFIXvocabulary-PART."
+  (intern (format "%svocabulary-%s" (incant-phony--prefix) part)))
 
-  (defun incant-phony--split (args)
-    "Split ARGS into (KEYWORDS . REST): its leading keyword pairs and the rest."
-    (let (keywords)
-      (while (keywordp (car args))
-        (push (pop args) keywords)
-        (push (pop args) keywords))
-      (cons (nreverse keywords) args)))
-
-  (defun incant-phony--bind (pattern plain specs)
-    "PATTERN with every element bound to an argument, for `phony-defun'.
-Strings in PLAIN, or every string when PLAIN is t, are plain words; other
-strings are renamable literals.  SPECS is a cons whose car collects, newest
-first, what each argument is: (:ref . NAME), (:literal . STRING), (:word
-. STRING), (:text) or (:wake)."
-    (cl-flet ((arg (spec form)
-                (push spec (car specs))
-                (list (intern (format "x%d" (1- (length (car specs))))) form)))
-      (pcase pattern
-        ('text (arg '(:text) 'phony--builtin-phrase))
-        ('wake (arg '(:wake) (incant-phony-symbol "wake")))
-        ((pred symbolp) (arg (cons :ref (symbol-name pattern)) (incant-phony-symbol pattern)))
-        ((pred stringp)
-         (if (or (eq plain t) (member pattern plain))
-             (arg (cons :word pattern) pattern)
-           (arg (cons :literal pattern) (incant-phony-literal-symbol pattern))))
-        ;; (? ...) reads as (32 ...).
-        (`(,(or ?\s '\?) . ,rest) `(\? ,@(mapcar (lambda (p) (incant-phony--bind p plain specs)) rest)))
-        (`(| . ,rest) `(| ,@(mapcar (lambda (p) (incant-phony--bind p plain specs)) rest)))
-        (_ `(seq ,@(mapcar (lambda (p) (incant-phony--bind p plain specs)) pattern))))))
-
-  (defun incant-phony--defun (name pattern plain properties module options &optional value)
-    "A `phony-defun' of NAME in MODULE matching PATTERN, a list of
-elements, whose value is its bindings, or VALUE, a function, of them.
-PLAIN is as for `incant-phony--bind'; PROPERTIES are incant.el's and
-OPTIONS more keyword arguments."
-    (let* ((specs (list nil))
-           (bound (mapcar (lambda (p) (incant-phony--bind p plain specs)) pattern))
-           (args (cl-loop for i below (length (car specs)) collect (intern (format "x%d" i)))))
-      `(progn
-         ,@(seq-keep (pcase-lambda (`(,kind . ,literal))
-                       (when (eq kind :literal)
-                         (let ((symbol (incant-phony-literal-symbol literal)))
-                           `(unless (incant-compat-rule-property ',symbol :literal)
-                              (incant-compat-define ',symbol '(:literal ,literal) ',(incant-phony-module))
-                              (phony-define-dictionary ,symbol
-                                :module ,(incant-phony-module)
-                                (incant-phony--entries '(,literal)))))))
-                     (car specs))
-         (incant-compat-define ',name ',properties ',module)
-         (phony-defun ,name ,bound
-           :module ,module
-           ,@options
-           ,(let ((bindings `(incant-phony--bindings ,(vconcat (reverse (car specs))) (list ,@args))))
-              (if value `(funcall #',value ,bindings) bindings)))))))
-
-(defun incant-phony--bindings (specs values)
-  "The bindings of a match whose arguments, described by SPECS, have
-VALUES, nil for those not matched.  A slot's value is its entry, a
-rule's its bindings."
-  (cl-loop for spec across specs for value in values
-           when value
-           append (pcase spec
-                    (`(:ref . ,name) (list (cons name value)))
-                    (`(:literal . ,literal) (list (cons (concat "{" literal "}") literal)))
-                    ('(:text) (list (cons "text" value))))))
-
-(defun incant-phony--entries (entries)
-  "A dictionary alist for the slot ENTRIES: each said as itself."
-  (mapcar (lambda (entry) (cons entry entry)) entries))
-
-(defmacro incant-slot (name &rest args)
-  "Define the slot NAME, a dictionary of words.  ARGS are keywords, then
-the words.  Keywords give the slot's meanings (see `incant-rule'):
-  :action t        its word names the action
-  :command STRING  it names the command: STRING, or its word when \"\"
-  :field STRING    its word fills the command's field STRING
-  :role STRING     what the command set's reader takes it for
-  :copy-of SLOT    it has SLOT's words, and is emptied apart from it"
-  (declare (indent 1))
-  (pcase-let ((`(,keywords . ,words) (incant-phony--split args)))
-    `(progn
-       (incant-compat-define ',(incant-phony-symbol name) ',keywords ',(incant-phony-module))
-       (phony-define-dictionary ,(incant-phony-symbol name)
-         :module ,(incant-phony-module)
-         ,(if-let* ((original (plist-get keywords :copy-of)))
-              `(phony-dictionary-alist ',(incant-phony-symbol original))
-            `(incant-phony--entries ',words))))))
-
-(defmacro incant-rule (name parts &rest args)
-  "Define rule NAME of the vocabulary PARTS, a list of symbols.  ARGS are
-keywords, then the rule's alternatives, each a pattern element or a list
-of them in sequence.  An element is a slot or rule name, `text' for free
-words, a string of plain words, (? ELEMENTS...) for optional ones or (|
-ALTERNATIVES...).  Keywords give its meanings:
-  :target STRING   it is a target, which takes the words of slot STRING,
-                   or none when \"\"
-  :command STRING  it names the command, as for `incant-slot'
-  :field STRING    it fills the command's field STRING
-  :role STRING     as for `incant-slot'
-  :versioned t     each part has its own version of NAME, the first part
-                   of a vocabulary winning
-  :interface t     NAME is a phony interface, which a user's provider
-                   replaces; the alternatives are its default provider,
-                   NAME/default, and are what the vocabulary says
-  :value FUNCTION  the rule's value is FUNCTION of its bindings
-  :module MODULE   the phony module it is in, by default the command set's.
-                   While MODULE is disabled a versioned rule's version is
-                   left out of the export; any other rule is not"
-  (declare (indent 2))
-  (pcase-let* ((`(,keywords . ,alternatives) (incant-phony--split args))
-               (versioned (plist-get keywords :versioned))
-               (interface (plist-get keywords :interface))
-               (module (or (plist-get keywords :module) (incant-phony-module)))
-               (symbol (incant-phony-symbol name))
-               (version (if versioned (intern (format "%s@%s" symbol (car parts))) symbol))
-               (properties (cl-loop for (k v) on keywords by #'cddr
-                                    unless (memq k '(:versioned :module :interface :value)) append (list k v)))
-               (pattern (if (cdr alternatives)
-                            (list (cons '| (mapcar (lambda (a) (if (consp a) a (list a))) alternatives)))
-                          (if (consp (car alternatives)) (car alternatives) alternatives)))
-               (modes `(global ,@(mapcar #'incant-phony-part-mode parts))))
-    (when (and versioned interface)
-      (error "incant: rule %s cannot be both versioned and an interface" name))
-    (if interface
-        (let ((provider (intern (format "%s/default" symbol))))
-          `(progn
-             ,(incant-phony--defun provider pattern t `(:provider-of ,symbol) module
-                                    `(:interactive nil :mode ,modes) (plist-get keywords :value))
-             (incant-compat-define ',symbol '(:provider ,provider ,@properties) ',module)
-             (phony-define-interface ,symbol :module ,module :default ,provider :mode ,modes)))
-    `(progn
-       ,@(when versioned
-           `((unless (incant-compat-defined-p ',symbol)
-               (incant-compat-define ',symbol nil ',(incant-phony-module))
-               (phony-define-open-rule ,symbol :module ,(incant-phony-module)))))
-       ,(incant-phony--defun
-         version
-         pattern
-         t
-         properties
-         module
-         `(:interactive nil
-           ,@(if versioned
-                 `(:contributes-to ,symbol :mode (,version))
-               ;; Always active, as phony's own rules: the parts are only read.
-               `(:mode ,modes)))
-         (plist-get keywords :value))))))
-
-(eval-and-compile
-  (defun incant-phony-part-mode (part)
-    "The pseudo-mode of the vocabulary PART, a symbol."
-    (intern (format "incant-vocabulary-%s" part)))
-
-  (defun incant-phony--slug (pattern)
-    "PATTERN's words and names, joined by dashes."
-    (mapconcat (lambda (p)
-                 (pcase p
-                   ((pred stringp) (string-replace " " "-" p))
-                   ((pred symbolp) (symbol-name p))
-                   (`(,(or ?\s '\? '|) . ,rest) (incant-phony--slug rest))
-                   (_ (incant-phony--slug p))))
-               pattern "-")))
-
-(defmacro incant-template (part pattern &rest keywords)
-  "Define a template of the vocabulary PART: a command matching PATTERN,
-a list of elements as for `incant-rule'.  Its strings are renamable
-literals, which name the command when nothing before them does, except
-the plain words listed in the keyword :plain.  The keyword :module names
-its phony module, by default the command set's.  The rule is named
-PART/WORDS after the command set's prefix, WORDS its pattern's words and
-names."
-  (declare (indent 1))
-  (incant-phony--defun (intern (format "%s%s/%s" (incant-phony--prefix) part (incant-phony--slug pattern)))
-                        pattern (plist-get keywords :plain)
-                        (when-let* ((plain (plist-get keywords :plain))) `(:plain ,plain))
-                        (or (plist-get keywords :module) (incant-phony-module))
-                        `(:interactive (,(incant-phony-part-mode part)))))
+(defun incant-phony-chain-mode ()
+  "The pseudo-mode the chain's separator and ender are said under: PREFIXchain."
+  (intern (concat (incant-phony--prefix) "chain")))
 
 ;;;; Export
 
@@ -372,11 +197,12 @@ default provider, as template text, MADE as for `incant-phony--render'."
 
 (defun incant-phony--parts (modes)
   "The vocabulary parts, as symbols, of the pseudo-modes in MODES."
-  (seq-keep (lambda (mode)
-              (let ((name (symbol-name mode)))
-                (and (string-prefix-p "incant-vocabulary-" name)
-                     (intern (string-remove-prefix "incant-vocabulary-" name)))))
-            modes))
+  (let ((prefix (concat (incant-phony--prefix) "vocabulary-")))
+    (seq-keep (lambda (mode)
+                (let ((name (symbol-name mode)))
+                  (and (string-prefix-p prefix name)
+                       (intern (string-remove-prefix prefix name)))))
+              modes)))
 
 (defun incant-phony--walk (grammar)
   "The rules of GRAMMAR that are exported, in definition order, each as

@@ -113,6 +113,40 @@ loaded. It takes over `phony-recognition-engine` (for example from
 engine, set `incant-phony-engine` to nil. incant.el needs phony 4.2.0
 or later and refuses to load with an older one.
 
+### A command set
+
+incant.el hears your own phony rules, and a command set's words when
+you name one, such as [Tome](https://github.com/Chris-Peralta/tome.el):
+
+```elisp
+(setopt incant-command-set 'tome)
+```
+
+`doc/command-set.md` says how to write one.
+
+### Run commands well with leyline
+
+[leyline](https://github.com/Chris-Peralta/leyline.el) runs each voice
+command the way a typed command runs (its README's
+[Why use this](https://github.com/Chris-Peralta/leyline.el#why-use-this)
+says what that fixes). For phony rules:
+
+```elisp
+(use-package leyline :vc (:url "https://github.com/Chris-Peralta/leyline.el" :rev :newest))
+
+;; Each voice command is one undo step in every buffer it changed, and
+;; Incant hears it ran only once any prompt it opened is answered.
+(setopt incant-run-function #'leyline-run)
+
+;; "scratch that" undoes the last voice command everywhere, puts point
+;; back, and refuses if you typed since.  Without leyline, `undo' undoes
+;; it in the current buffer only.
+(phony-defun my-scratch-that ("scratch that") :interactive t
+  (leyline-undo))
+```
+
+Tome's README has Tome's lines.
+
 ### macOS
 
 On macOS the daemon is Incant.app, which holds the microphone

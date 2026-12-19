@@ -341,9 +341,9 @@ FORCE sends it even while a chain waits."
 
 (defcustom incant-warm-count 3
   "How many recognizers the helper builds ahead, while Emacs is idle, for
-the other speech modes, once one was used, and the vocabulary heard
-once the mode of a family or of a table of `incant-define-commands'
-turns on, so the first command after it is heard at once.  Each costs
+the other speech modes, once one was used, and the vocabularies the
+command set's `:slot-candidates' may hear next, so the first command
+after either is heard at once.  Each costs
 memory and a build of 0.4 to 1 s, several seconds for mixed mode's."
   :type 'natnum
   :group 'incant)
@@ -357,7 +357,7 @@ memory and a build of 0.4 to 1 s, several seconds for mixed mode's."
   "Have the helper build, without switching to them, up to
 `incant-warm-count' vocabularies: first those of the other speech modes
 once one was used, since speech follows a switch to one at once, then
-those heard when one more conditional table's mode turns on.  The idle timer `incant--start'
+those the command set may hear next.  The idle timer `incant--start'
 sets runs it."
   (if (not (incant-running-p))
       (when (timerp incant--warm-timer)
@@ -368,7 +368,7 @@ sets runs it."
         (let* ((vocab (incant-context-vocabulary))
                (modes (take incant-warm-count (incant--warm-modes)))
                (candidates (take (- incant-warm-count (length modes)) (incant--warm-candidates)))
-               (key (list vocab incant-grammar--runtime-tick modes (mapcar #'car candidates))))
+               (key (list vocab incant-grammar--runtime-tick modes candidates)))
           (unless (equal incant--warmed key)
             (setq incant--warmed key)
             (let ((names (append (mapcar #'incant--warm-mode modes)
@@ -394,31 +394,18 @@ nothing new, and return the name."
   (symbol-name vocab))
 
 (defun incant--warm-candidates ()
-  "The conditional tables not heard here, as (TABLE . FAMILY): FAMILY is
-the entry of `incant--families' of a family not read yet."
-  (append
-   (cl-loop for (table . condition) in (append incant--command-conditions incant--action-conditions)
-            when (and (alist-get table incant--tables) (not (incant--holds-p condition)))
-            collect (list table))
-   (cl-loop for family in incant--families
-            for source = (nth 3 family)
-            when (and (not (incant--holds-p (car family)))
-                      (or (eq source t) (consp source) (boundp source)))
-            collect (cons (car family) family))))
+  "What may be heard here next: the slots the command set's
+:slot-candidates gives, each an alist of (SLOT . WORDS)."
+  (when-let* ((candidates (plist-get incant-command-set--running :slot-candidates)))
+    (with-demoted-errors "incant: :slot-candidates: %S"
+      (with-current-buffer (window-buffer (selected-window)) (funcall candidates)))))
 
-(defun incant--warm-one (vocab candidate i)
-  "Send the helper VOCAB as heard once CANDIDATE's table turns on, as
-the grammar named for VOCAB and I, and return its name.  A family not
-read yet is read without registering it."
-  (pcase-let* ((`(,table . ,family) candidate)
-               (rows (incant--conditional-words (lambda (tb c) (or (eq tb table) (incant--holds-p c)))))
-               (commands (assq 'commands rows))
-               (name (format "%s~%d" vocab i)))
-    (when family
-      (setcdr commands (sort (append (mapcar #'car (incant--family-rows family)) (cdr commands)) #'string<)))
-    (let* ((incant-grammar--runtime-slots (append (incant--row-slot-words rows) incant-grammar--runtime-slots))
-           (grammar (incant-grammar-protocol-vocabulary vocab)))
-      (incant--request "setGrammar" `((name . ,name) (grammar . ,grammar))))
+(defun incant--warm-one (vocab slots i)
+  "Send the helper VOCAB as heard with SLOTS filled, as the grammar named
+for VOCAB and I, and return its name."
+  (let* ((name (format "%s~%d" vocab i))
+         (incant-grammar--runtime-slots (append slots incant-grammar--runtime-slots)))
+    (incant--request "setGrammar" `((name . ,name) (grammar . ,(incant-grammar-protocol-vocabulary vocab))))
     name))
 
 (defvar incant--engine-asleep nil
@@ -535,7 +522,7 @@ several clients'.  It is kept until its last phrase is answered."
         (cdr kept)
       (when (< (1+ place) runs)
         (let ((snapshot (with-current-buffer (window-buffer (selected-window))
-                          (funcall incant-screen-snapshot-function))))
+                          (incant--snapshot :screen-snapshot))))
           (push (cons chain snapshot) incant--chain-snapshots)
           (dolist (old (nthcdr incant--kept-snapshots incant--chain-snapshots))
             (incant--release-chain (car old)))
@@ -908,4 +895,5 @@ process filter, return at once."
         (accept-process-output nil 0)))))
 
 (provide 'incant-process)
+
 ;;; incant-process.el ends here

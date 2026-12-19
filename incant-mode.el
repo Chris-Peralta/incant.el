@@ -15,6 +15,7 @@
 (require 'incant-install)
 (require 'incant-record)
 (require 'incant-heard)
+(require 'incant-command-set)
 
 (defvar incant-run-command-history nil)
 
@@ -81,6 +82,12 @@ command set loaded after `incant-mode' turned on."
   (when (and incant--phony-before (incant--provide-stdlib t))
     (setf (nth 3 incant--phony-before) t)))
 
+(defun incant-unprovide-stdlib ()
+  "Stop providing phony-stdlib's interfaces from `incant-stdlib-module',
+for a command set that stops."
+  (when (and incant--phony-before (nth 3 incant--phony-before) (incant--provide-stdlib nil))
+    (setf (nth 3 incant--phony-before) nil)))
+
 (defun incant--phony-take ()
   "Make incant.el phony's engine, as `incant-phony-engine' says."
   (when (and incant-phony-engine (not incant--phony-before))
@@ -108,7 +115,7 @@ command set loaded after `incant-mode' turned on."
 
 (define-minor-mode incant-mode
   "Listen for voice commands, and show the voice state in the mode line.
-A command set turns its own parts on and off from `incant-mode-hook'."
+The command set `incant-command-set' names starts and stops with it."
   :global t :group 'incant
   (if incant-mode
       (progn
@@ -119,9 +126,11 @@ A command set turns its own parts on and off from `incant-mode-hook'."
         (add-hook 'read-passwd-mode-hook #'incant--send-sensitive)
         (add-function :after after-focus-change-function #'incant--send-focus)
         (add-hook 'post-command-hook #'incant--after-command)
+        (incant-command-set-start-or-warn)
         (incant--phony-take))
     (incant-off)
     (incant--phony-release)
+    (incant-command-set--stop)
     (setq mode-line-misc-info (delete incant--mode-line-entry mode-line-misc-info))
     (remove-hook 'incant-state-change-functions #'incant--on-state-change)
     (incant-loop--events-mode -1)

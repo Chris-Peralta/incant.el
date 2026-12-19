@@ -316,9 +316,9 @@ which the export reads."
 (defun incant-grammar--modes (vocabulary grammar)
   "The modes under which phony parses VOCABULARY's rules in GRAMMAR: its
 parts' and the versions of rules whose first part it has."
-  (let ((parts (incant-grammar--parts vocabulary)))
+  (let ((parts (and incant-phony--set (incant-grammar--parts vocabulary))))
     (append
-     (when (incant-grammar-chained-p vocabulary) '(incant-chain))
+     (when (and parts (incant-grammar-chained-p vocabulary)) (list (incant-phony-chain-mode)))
      (mapcar #'incant-phony-part-mode parts)
      (seq-keep
       (lambda (name)
