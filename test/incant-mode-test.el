@@ -231,9 +231,9 @@ writes, and gives its value."
 
 (ert-deftest incant-a-users-dictionary-entries-said-alike-are-warned-of ()
   "Of two entries said alike, the first is heard, and the second is warned
-of."
+of.  A key written twice is not."
   (phony-define-dictionary incant-test-terms '(("pseudo-device" . "hyphen") ("pseudo device" . "space")
-                                               ("Kripke frame" . "K")))
+                                               ("Kripke frame" . "K") ("Kripke frame" . "K")))
   (unwind-protect
       (progn
         (phony-defun incant-test-define ("define" (term incant-test-terms)) :interactive t (insert term))

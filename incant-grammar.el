@@ -596,7 +596,7 @@ times each had changed then.")
 (defun incant-grammar-dictionary-warnings (commands)
   "Warnings of the entries of the dictionaries the user's COMMANDS use
 that are never heard: those with no words, and those said as an earlier
-entry is."
+entry, written otherwise, is."
   (mapcan (lambda (dictionary)
             (let ((first nil) (warnings nil))
               (dolist (entry (phony-dictionary-alist dictionary))
@@ -606,6 +606,7 @@ entry is."
                    ((string-empty-p said)
                     (push (format "`%s': \"%s\" is never heard: it has no letters or digits" dictionary (car entry))
                           warnings))
+                   ((equal earlier (car entry)))
                    (earlier
                     (push (format "`%s': \"%s\" and \"%s\" are both said \"%s\"; saying it gives the value of \"%s\""
                                   dictionary earlier (car entry) said earlier)
