@@ -315,29 +315,32 @@ wake phrase, whatever it is."
   (let ((incant-state 'awake)) (incant-listening-vocabulary)))
 
 (defun incant--send-vocabulary (&optional force)
-  "Give the helper the vocabulary incant.el listens with now, if it changed.
-FORCE sends it even while a chain waits."
-  (incant--update-slots)
-  (let* ((base (incant-grammar-base-change))
-         (vocab (incant-context-vocabulary))
-         (state (list base vocab (incant-grammar-protocol-key vocab)))
-         (refused (lambda (err) (incant--forget-refused state err))))
-    (unless (equal state incant--refused)
-      (unless (equal (list base) incant--sent-base)
-        (setq incant--sent-base (list base))
-        (incant--request "setBase" `((change . ,(or base (make-hash-table)))) nil refused))
-      ;; A chain is heard with one vocabulary.
-      (when (or force (not (incant--chain-waiting-p)))
-        (incant--send-grammar vocab refused)
-        (unless (eq vocab incant--context)
-          (setq incant--context vocab)
-          (incant--request "setContext" `((grammars . ,(vector (symbol-name vocab))))
-                            (lambda (_)
-                              (unless incant--listening
-                                (setq incant--listening t)
-                                (message "incant: listening")
-                                (force-mode-line-update t)))
-                            refused))))))
+  "Give the helper the vocabulary incant.el listens with now in the
+selected window's buffer, if it changed.  FORCE sends it even while a
+chain waits."
+  ;; The helper's messages are handled in a temporary buffer.
+  (with-current-buffer (window-buffer (selected-window))
+    (incant--update-slots)
+    (let* ((base (incant-grammar-base-change))
+           (vocab (incant-context-vocabulary))
+           (state (list base vocab (incant-grammar-protocol-key vocab)))
+           (refused (lambda (err) (incant--forget-refused state err))))
+      (unless (equal state incant--refused)
+        (unless (equal (list base) incant--sent-base)
+          (setq incant--sent-base (list base))
+          (incant--request "setBase" `((change . ,(or base (make-hash-table)))) nil refused))
+        ;; A chain is heard with one vocabulary.
+        (when (or force (not (incant--chain-waiting-p)))
+          (incant--send-grammar vocab refused)
+          (unless (eq vocab incant--context)
+            (setq incant--context vocab)
+            (incant--request "setContext" `((grammars . ,(vector (symbol-name vocab))))
+                              (lambda (_)
+                                (unless incant--listening
+                                  (setq incant--listening t)
+                                  (message "incant: listening")
+                                  (force-mode-line-update t)))
+                              refused)))))))
 
 (defcustom incant-warm-count 3
   "How many recognizers the helper builds ahead, while Emacs is idle, for
@@ -430,6 +433,29 @@ to the phrases it ran."
   (when (incant-running-p)
     (incant--send-vocabulary)
     (incant--send-replies)))
+
+(defvar incant--buffer-timer nil
+  "The timer that sends the vocabulary after a buffer change, or nil.")
+
+(defun incant--on-buffer-change (&optional frame)
+  "Send the vocabulary soon: another buffer or window of FRAME, or another
+major mode in the selected window's buffer, needs no command, as when
+emacsclient opens a file."
+  (when (and (incant-running-p)
+             (not incant--buffer-timer)
+             (or frame (eq (current-buffer) (window-buffer (selected-window)))))
+    (setq incant--buffer-timer
+          (run-at-time 0 nil (lambda ()
+                               (setq incant--buffer-timer nil)
+                               (when (incant-running-p) (incant--send-vocabulary)))))))
+
+(defun incant--follow-buffers (on)
+  "Send the vocabulary as the selected buffer changes, or stop if not ON."
+  (let ((change (if on #'add-hook #'remove-hook)))
+    (funcall change 'post-command-hook #'incant--after-command)
+    (dolist (hook '(window-buffer-change-functions window-selection-change-functions
+                    after-change-major-mode-hook))
+      (funcall change hook #'incant--on-buffer-change))))
 
 ;;;; Receiving
 
@@ -638,8 +664,7 @@ follows it with the vocabulary sent before."
     (let ((replies incant--replies))
       (setq incant--replies nil)
       (when (incant-running-p)
-        (with-current-buffer (window-buffer (selected-window))
-          (incant--send-vocabulary))
+        (incant--send-vocabulary)
         (dolist (reply replies)
           (apply #'jsonrpc-connection-send incant--connection reply))))))
 

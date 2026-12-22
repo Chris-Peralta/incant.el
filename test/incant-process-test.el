@@ -47,11 +47,11 @@ helper got, and `received' all of them."
      (unwind-protect
          (incant-test-in-buffer
            (add-hook 'incant-state-change-functions #'incant--on-state-change)
-           (add-hook 'post-command-hook #'incant--after-command)
+           (incant--follow-buffers t)
            (incant--start)
            ,@body)
        (remove-hook 'incant-state-change-functions #'incant--on-state-change)
-       (remove-hook 'post-command-hook #'incant--after-command)
+       (incant--follow-buffers nil)
        (incant--stop)
        (delete-file file)
        (ignore-errors (delete-file (concat file ".received"))))))
@@ -474,6 +474,87 @@ helper got, and `received' all of them."
             (should (equal (funcall sent "setGrammar") grammars)))))
     (phony-remove-rule 'incant-test-snake)
     (incant-grammar-set-user-commands nil)))
+
+(ert-deftest incant-bridge-switches-off-a-rule-whose-mode-is-off ()
+  (phony-defun incant-test-snake "wiggle gadget" :mode incant-test-warm-mode (insert "_"))
+  (unwind-protect
+      (progn
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (incant-test-with-helper (list incant-test--listening '((wait_for . "updateGrammar:off") (count . 2)))
+          (incant-test--wait (lambda () (incant-test--fields sent "updateGrammar" 'off)))
+          (should (equal (car (incant-test--fields sent "updateGrammar" 'off)) ["wiggle gadget"]))
+          (incant-test-warm-mode 1)
+          (incant--after-command)
+          (incant-test--wait (lambda () (cdr (incant-test--fields sent "updateGrammar" 'off))))
+          (should (equal (cadr (incant-test--fields sent "updateGrammar" 'off)) []))))
+    (incant-test-warm-mode -1)
+    (phony-remove-rule 'incant-test-snake)
+    (incant-grammar-set-user-commands nil)))
+
+;; Buffer-local, as major modes are.
+(define-minor-mode incant-test-local-mode "For tests." :global nil)
+
+(ert-deftest incant-bridge-hears-a-rule-whose-mode-is-on-in-the-selected-buffer ()
+  "From the start, and after the helper wakes, before any command runs."
+  (phony-defun incant-test-snake "wiggle gadget" :mode incant-test-local-mode (insert "_"))
+  (unwind-protect
+      (progn
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (incant-test-with-helper (list incant-test--listening
+                                       (incant-test--state :asleep t)
+                                       (incant-test--state))
+          (incant-test-local-mode 1)
+          (incant-test--wait (lambda () (incant-test--contexts sent)))
+          (incant-test--settle)
+          (should (equal (delete-dups (incant-test--fields sent "updateGrammar" 'off)) '([])))))
+    (phony-remove-rule 'incant-test-snake)
+    (incant-grammar-set-user-commands nil)))
+
+(ert-deftest incant-bridge-follows-a-mode-turned-on-without-a-command ()
+  (phony-defun incant-test-snake "wiggle gadget" :mode (text-mode incant-test-local-mode) (insert "_"))
+  (unwind-protect
+      (let ((phony-recognition-engine 'incant)
+            (phony-export-function #'ignore)
+            (phony--exported-grammar (incant-compat-grammar)))
+        (phony--sync-grammar phony--exported-grammar)
+        (incant-test-with-helper (list incant-test--listening '((wait_for . "updateGrammar:off") (count . 4)))
+          (let ((last-off (lambda () (car (last (incant-test--fields sent "updateGrammar" 'off))))))
+            (incant-test--wait (lambda () (equal (funcall last-off) ["wiggle gadget"])))
+            (text-mode)
+            (incant-test--wait (lambda () (equal (funcall last-off) [])))
+            (fundamental-mode)
+            (incant-test--wait (lambda () (equal (funcall last-off) ["wiggle gadget"])))
+            ;; A minor mode has no hook: phony finds it when Emacs is idle.
+            (phony--sync-active-rules)
+            (incant-test-local-mode 1)
+            (phony--sync-active-rules)
+            (incant-test--wait (lambda () (equal (funcall last-off) []))))))
+    (phony-remove-rule 'incant-test-snake)
+    (incant-grammar-set-user-commands nil)))
+
+(ert-deftest incant-bridge-hears-a-rule-under-a-vocabularys-mode ()
+  (phony-defun incant-test-snake "wiggle gadget" :mode incant-fixture-vocabulary-awake (insert "_"))
+  (unwind-protect
+      (progn
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (should-not (incant-grammar-switched-off 'awake)))
+    (phony-remove-rule 'incant-test-snake)
+    (incant-grammar-set-user-commands nil)))
+
+(ert-deftest incant-a-rule-gone-from-the-grammar-stops-no-sync ()
+  "phony keeps the grammar it exported last while a new one fails to sync."
+  (phony-defun incant-test-snake "wiggle gadget" (insert "_"))
+  (let ((phony-recognition-engine 'incant)
+        (phony-export-function #'ignore)
+        (phony--exported-grammar (incant-compat-grammar))
+        (incant-compat--engine-grammar nil))
+    (unwind-protect
+        (progn
+          (phony-remove-rule 'incant-test-snake)
+          (setq incant-compat--engine-grammar (incant-compat-grammar))
+          (phony--sync-active-rules)
+          (should-not incant-grammar--user-commands))
+      (incant-grammar-set-user-commands nil))))
 
 (ert-deftest incant-bridge-explains-a-rejection-when-asked ()
   (let ((incant-explain-rejections t))

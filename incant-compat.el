@@ -268,10 +268,12 @@ or not, or nil."
     (phony--rule-modes wrapper)))
 
 (defun incant-compat-rule-interactive-p (name grammar)
-  "Whether rule NAME can be said alone now."
+  "Whether rule NAME can be said alone now: its wrapper and the rule
+itself are active."
   (and-let* ((wrapper (incant-compat--wrapper name grammar))
-             ((phony--interactive-p wrapper)))
-    (phony--rule-active-p wrapper)))
+             ((phony--interactive-p wrapper))
+             ((phony--rule-active-p wrapper)))
+    (and (phony--rule-active-p (incant-compat--rule name grammar)) t)))
 
 (defun incant-compat-dictionary-generation (name)
   "How many times the dictionary NAME has changed, or nil without it."
@@ -436,7 +438,10 @@ GRAMMAR."
               (and-let* (((phony--rule-generated-p rule))
                          ((phony--procedure-rule-p rule))
                          (name (incant-compat--wrapped rule))
-                         ((not (incant-compat-defined-p name grammar))))
+                         ((not (incant-compat-defined-p name grammar)))
+                         ;; RULES may be of the grammar exported before GRAMMAR.
+                         (wrapped (phony--get-rule name grammar))
+                         ((phony--rule-active-p wrapped)))
                 name))
             rules))
 
@@ -464,7 +469,9 @@ phony calls this whenever Emacs is idle."
     (let ((active (incant-compat--active rules grammar)))
       (unless (equal active incant-compat--active)
         (setq incant-compat--active active)
-        (incant-grammar-sync-user grammar)))))
+        (incant-grammar-sync-user grammar)
+        ;; The same rules are sent, with others switched off.
+        (run-hooks 'incant-grammar-change-hook)))))
 
 (provide 'incant-compat)
 ;;; incant-compat.el ends here

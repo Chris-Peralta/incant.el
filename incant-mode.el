@@ -125,7 +125,7 @@ The command set `incant-command-set' names starts and stops with it."
         (add-hook 'kill-emacs-hook #'incant--before-exit)
         (add-hook 'read-passwd-mode-hook #'incant--send-sensitive)
         (add-function :after after-focus-change-function #'incant--send-focus)
-        (add-hook 'post-command-hook #'incant--after-command)
+        (incant--follow-buffers t)
         (incant-command-set-start-or-warn)
         (incant--phony-take))
     (incant-off)
@@ -137,7 +137,7 @@ The command set `incant-command-set' names starts and stops with it."
     (remove-hook 'kill-emacs-hook #'incant--before-exit)
     (remove-hook 'read-passwd-mode-hook #'incant--send-sensitive)
     (remove-function after-focus-change-function #'incant--send-focus)
-    (remove-hook 'post-command-hook #'incant--after-command)))
+    (incant--follow-buffers nil)))
 
 (defun incant-on ()
   "Start listening: run the helper and accept commands."

@@ -101,7 +101,7 @@ their names.")
   "Incremented whenever a runtime slot changes.")
 
 (defvar incant-grammar-change-hook nil
-  "Hook run after a runtime slot changes.")
+  "Hook run after a runtime slot or the user's active rules change.")
 
 (defun incant-grammar-set-runtime-slot (name words)
   "Fill slot NAME (a string) with WORDS, overriding the vocabulary file."
@@ -475,10 +475,11 @@ ENTRY when said otherwise."
   (let ((spoken (incant-grammar--spoken entry)))
     (if (equal spoken entry) entry `((words . ,spoken) (value . ,entry)))))
 
-(defun incant-grammar--user-active ()
+(defun incant-grammar--user-active (vocabulary)
   "The user's rules said, as `incant-grammar--user-commands', that are
-interactive in the current buffer."
-  (let ((grammar (incant-compat-grammar)))
+interactive in the current buffer while VOCABULARY is heard."
+  (let* ((grammar (incant-compat-grammar))
+         (global-minor-modes (append (incant-grammar--modes vocabulary grammar) global-minor-modes)))
     (seq-filter (lambda (c) (incant-compat-rule-interactive-p (car c) grammar))
                 incant-grammar--user-commands)))
 
@@ -507,7 +508,7 @@ off."
 those of the user's rules not interactive in the current buffer, but
 for any an interactive rule or incant.el says too."
   (when (and incant-grammar--user-commands (memq 'awake (incant-grammar--parts vocabulary)))
-    (let* ((active (incant-grammar--user-active))
+    (let* ((active (incant-grammar--user-active vocabulary))
            (on (append (mapcan (lambda (c) (copy-sequence (cdr c))) active)
                        (incant-grammar--own-templates vocabulary))))
       (sort (delete-dups (seq-remove (lambda (tm) (member tm on))

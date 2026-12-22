@@ -142,7 +142,7 @@ what `incant-parse--read' gives: (:command \"scroll up\" :count 3)."
     (let ((incant-parse--heard-in (if (member .grammar '(nil "")) 'awake (intern .grammar))))
       (cond
        ((when-let* ((rule (car (cl-rassoc-if (lambda (templates) (member .id templates))
-                                             (incant-grammar--user-active)))))
+                                             (incant-grammar--user-active incant-parse--heard-in)))))
           (list :phony t :rule rule :words words)))
        ;; The helper's drop phrase is no grammar's.
        ((and (equal .id "drop") (not .grammar)) (list :drop t))
