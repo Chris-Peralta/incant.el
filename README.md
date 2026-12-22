@@ -39,6 +39,8 @@ alone.
 - `incant-heard`: each phrase heard and how it went.
 - `incant-record-session`: record audio and events of a session.
 - `incant-spoken-forms` and `incant-wake-phrase` rename words.
+- `incant-optional-separator` set to `t` to make "then" and "over" completely optional
+  It costs accuracy: about 1 in 300 commands across a grammar can be misheard, up to 1 in 50 for specific parts.
 - `incant-explain-rejections` names, for speech that was no command, the
   command it came closest to.
 

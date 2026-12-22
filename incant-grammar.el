@@ -26,6 +26,20 @@
   :type '(choice (const nil) string)
   :group 'incant)
 
+(defcustom incant-optional-separator nil
+  "Whether a one-word command may join a chain without \"then\".
+By default a command said in one word, or after \"over\", joins a chain
+only after \"then\".  t lets it join without, `required' keeps the
+default, and nil leaves it to Incant's config (`incant base separator
+optional'), which either value overrides.  t makes Incant mishear more:
+about 1 in 300 commands said with \"then\", and up to 1 in 50 of some
+kinds, mostly as a one-word command added or dropped (\"take pit\"
+heard as \"take pit go back\")."
+  :type '(choice (const :tag "As Incant's config says" nil)
+                 (const :tag "Optional" t)
+                 (const :tag "Required" required))
+  :group 'incant)
+
 (defvar incant-grammar--cache nil
   "List of `incant-grammar--definitions', the vocabulary alist and its
 meanings as the helper is sent them.")
@@ -567,9 +581,10 @@ and the drop phrase are, and the chain's ends end it."
 
 (defun incant-grammar-base-change ()
   "The user's change to the helper's base vocabulary, as `setBase'
-carries it, or nil: the wake phrase `incant-wake-phrase' sets, and the
+carries it, or nil: the wake phrase `incant-wake-phrase' sets, the
 sleep words and the words of the base's lists `incant-spoken-forms'
-renames.  The drop phrase and the chain's words are not renamed."
+renames, and `incant-optional-separator'.  The drop phrase and the
+chain's words are not renamed."
   (let* ((words (append (ensure-list (incant-grammar--get 'sleep))
                         (mapcan (lambda (slot)
                                   (and (member (car slot) incant-grammar-base-names) (copy-sequence (cdr slot))))
@@ -579,7 +594,9 @@ renames.  The drop phrase and the chain's words are not renamed."
                                (unless (equal spoken word) (cons (intern word) spoken))))
                            (delete-dups words))))
     `(,@(when incant-wake-phrase `((wake . ,(incant-phony-normalize incant-wake-phrase))))
-      ,@(when rename `((rename . ,rename))))))
+      ,@(when rename `((rename . ,rename)))
+      ,@(when incant-optional-separator
+          `((optionalSeparator . ,(if (eq incant-optional-separator 'required) :json-false t)))))))
 
 ;;;; The incant.el engine
 

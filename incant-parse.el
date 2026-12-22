@@ -441,7 +441,7 @@ meanwhile, the first lint is stopped and its CALLBACK never runs."
                                   (current-buffer))
                         :command (append (list (incant-parse--program) "lint" "-json"
                                                "-templates" (string-join ids ","))
-                                         (and base (list "-base" (json-serialize base)))
+                                         (and base (list "-base" (json-serialize base :false-object :json-false)))
                                          '("-"))
                         :sentinel
                         (lambda (proc _)
