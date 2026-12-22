@@ -201,6 +201,91 @@ left out with a warning, as phony would give it that provider."
           (should (incant-parse "pick apple" 'awake)))
       (phony-remove-rule 'incant-test-grab))))
 
+(define-minor-mode incant-test-ripe-mode "For tests." :global t)
+
+(defmacro incant-test-with-ripe-basket (&rest body)
+  "Run BODY with a user's basket that takes a rule with a mode, on."
+  (declare (indent 0))
+  `(unwind-protect
+       (progn
+         (phony-defun incant-test-ripe "sprocket" :interactive nil :mode incant-test-ripe-mode "ripe")
+         (incant-test-ripe-mode 1)
+         (incant-test-with-basket
+             (phony-defun incant-test-basket ("plum" (ripe incant-test-ripe)) :provides incant-fixture-basket
+               :interactive nil ripe)
+           ,@body))
+     (incant-test-ripe-mode -1)
+     (phony-remove-rule 'incant-test-ripe)))
+
+(ert-deftest incant-a-providers-rule-with-a-mode-is-heard-in-every-vocabulary ()
+  (incant-test-with-ripe-basket
+    (dolist (case '(("pick plum sprocket" awake) ("quote plum sprocket" lispwords) ("quote plum sprocket" lisp)))
+      (should (apply #'incant-parse case))
+      (incant-test-ripe-mode -1)
+      (should-not (apply #'incant-parse case))
+      (incant-test-ripe-mode 1))))
+
+(ert-deftest incant-a-provider-may-use-a-rule-named-with-capitals ()
+  (unwind-protect
+      (progn
+        (phony-defun incant-test-Ripe "sprocket" :interactive nil :mode incant-test-ripe-mode "ripe")
+        (incant-test-ripe-mode 1)
+        (incant-test-with-basket
+            (phony-defun incant-test-basket ("plum" (ripe incant-test-Ripe)) :provides incant-fixture-basket
+              :interactive nil ripe)
+          (should (incant-parse "pick plum sprocket" 'awake))))
+    (incant-test-ripe-mode -1)
+    (phony-remove-rule 'incant-test-Ripe)))
+
+(ert-deftest incant-the-users-names-may-hold-any-character ()
+  "Also those that mean something in a template."
+  (let ((ripe (intern "incant-test:ripe+<a>[b] %3a")) (tree 'incant-test:tree))
+    (unwind-protect
+        (progn
+          (eval `(phony-defun ,ripe "sprocket" :interactive nil :mode incant-test-ripe-mode "ripe") t)
+          (eval `(phony-define-dictionary ,tree '(("oak" . "Oak"))) t)
+          (eval `(phony-defun incant-test-wiggle ("wiggle" (tree ,tree) (? (ripe ,ripe))) (insert tree (or ripe ""))) t)
+          (incant-grammar-sync-user (incant-compat-grammar))
+          (should (incant-parse "plant apple" 'awake))
+          (should-not (incant-parse "wiggle oak sprocket" 'awake))
+          (incant-test-ripe-mode 1)
+          (incant-test-in-buffer
+            (incant-test-say "wiggle oak sprocket")
+            (should (equal (buffer-string) "Oakripe"))))
+      (incant-test-ripe-mode -1)
+      (mapc #'phony-remove-rule (list 'incant-test-wiggle ripe tree))
+      (incant-grammar-sync-user (incant-compat-grammar)))))
+
+(ert-deftest incant-overlaps-are-found-beside-a-provider-whose-rule-has-a-mode ()
+  :tags '(incant)
+  (incant-test-with-ripe-basket
+    (phony-defun incant-test-plant ("plant" "apple") :interactive t (insert "mine"))
+    (unwind-protect
+        (let ((got 'waiting)
+              (deadline (+ (float-time) 30)))
+          (incant-grammar-sync-user (incant-compat-grammar))
+          (incant-parse-user-overlaps (incant-grammar-user-rules (incant-compat-grammar))
+                                      (lambda (overlaps) (setq got overlaps)))
+          (while (and (eq got 'waiting) (< (float-time) deadline))
+            (accept-process-output nil 0.05))
+          (should (equal got '((incant-test-plant "plant apple" "plant")))))
+      (phony-remove-rule 'incant-test-plant))))
+
+(ert-deftest incant-a-users-rule-that-is-only-dictation-is-said-alone ()
+  "As dictation is, also when the words come from a rule with a mode."
+  (phony-defun incant-test-prose ((text phony--builtin-phrase)) :interactive nil :mode incant-test-ripe-mode text)
+  (phony-defun incant-test-outer ((text incant-test-prose)) :interactive nil :mode incant-test-ripe-mode text)
+  (phony-defun incant-test-type ((text (+ incant-test-outer))) :interactive t (insert (car text)))
+  (unwind-protect
+      (progn
+        (incant-test-ripe-mode 1)
+        (incant-grammar-sync-user (incant-compat-grammar))
+        (dolist (text '("hello there over plant apple" "plant apple then hello there"))
+          (should (equal (mapcar #'car (incant-parse-chain text 'awake)) (list text)))))
+    (incant-test-ripe-mode -1)
+    (mapc #'phony-remove-rule '(incant-test-type incant-test-outer incant-test-prose))
+    (incant-grammar-sync-user (incant-compat-grammar))))
+
 (ert-deftest incant-a-provider-refused-for-an-empty-dictionary-is-said-once-it-fills ()
   (phony-define-dictionary incant-test-places nil)
   (incant-test-in-buffer

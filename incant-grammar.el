@@ -143,7 +143,8 @@ whose spoken forms are taken as Incant writes them."
 vocabulary where they are interactive.")
 
 (defvar incant-grammar--user-rules nil
-  "Alist of (NAME-STRING . ALTERNATIVES): the rules the user's rules use.")
+  "Alist of (NAME-STRING . ALTERNATIVES): the rules the user's rules and
+providers use.")
 
 (defvar incant-grammar--user-slots nil
   "Alist of (NAME-STRING . WORDS): the dictionaries the user's rules say.")
@@ -238,13 +239,14 @@ user's rules follow."
 
 (defun incant-grammar--tokenize (template)
   "TEMPLATE's words, brackets, <slots> and {literals}, a literal's words
-joined by single spaces."
-  (let ((template (downcase template)) (start 0) tokens)
+joined by single spaces.  Slots keep their case, as Incant has them."
+  (let ((start 0) tokens)
     (while (string-match "{\\([^}]*\\)}\\|[][]\\|[^][{} \t\n]+" template start)
       (setq start (match-end 0))
       (push (if (match-beginning 1)
                 (concat "{" (incant-phony-normalize (match-string 1 template)) "}")
-              (match-string 0 template))
+              (let ((token (match-string 0 template)))
+                (if (string-prefix-p "<" token) token (downcase token))))
             tokens))
     (nreverse tokens)))
 
@@ -277,7 +279,7 @@ joined by single spaces."
 (defun incant-grammar-rules (vocabulary)
   "Rules of VOCABULARY as an alist of (NAME-STRING . ALTERNATIVES), a
 user's provider's in place of its interface's.  The rules the user's
-rules use follow in the awake vocabulary."
+rules and providers use follow."
   (let (rules)
     (dolist (part (incant-grammar--parts vocabulary))
       (dolist (r (alist-get part (incant-grammar--get 'rules)))
@@ -287,9 +289,7 @@ rules use follow in the awake vocabulary."
                                  (cddr provided)
                                (cdr r)))
                   rules)))))
-    (append (nreverse rules)
-            (when (memq 'awake (incant-grammar--parts vocabulary))
-              incant-grammar--user-rules))))
+    (append (nreverse rules) incant-grammar--user-rules)))
 
 ;;; Parsing user rules with phony
 
@@ -475,13 +475,20 @@ ENTRY when said otherwise."
   (let ((spoken (incant-grammar--spoken entry)))
     (if (equal spoken entry) entry `((words . ,spoken) (value . ,entry)))))
 
+(defun incant-grammar--with-modes (vocabulary function)
+  "Call FUNCTION with phony's grammar, with the modes of VOCABULARY on, as
+while it is heard."
+  (let* ((grammar (incant-compat-grammar))
+         (global-minor-modes (append (incant-grammar--modes vocabulary grammar) global-minor-modes)))
+    (funcall function grammar)))
+
 (defun incant-grammar--user-active (vocabulary)
   "The user's rules said, as `incant-grammar--user-commands', that are
 interactive in the current buffer while VOCABULARY is heard."
-  (let* ((grammar (incant-compat-grammar))
-         (global-minor-modes (append (incant-grammar--modes vocabulary grammar) global-minor-modes)))
-    (seq-filter (lambda (c) (incant-compat-rule-interactive-p (car c) grammar))
-                incant-grammar--user-commands)))
+  (incant-grammar--with-modes
+   vocabulary (lambda (grammar)
+                (seq-filter (lambda (c) (incant-compat-rule-interactive-p (car c) grammar))
+                            incant-grammar--user-commands))))
 
 (defun incant-grammar-protocol-key (vocabulary)
   "A value that is `equal' while what `incant-grammar-protocol-vocabulary'
@@ -497,24 +504,64 @@ gives for VOCABULARY stays the same."
   "Templates of VOCABULARY as written, each once, the user's first, so
 a user's command wins a tie with incant.el's on the same words.  Every
 rule of the user's is sent, interactive here or not, so a buffer
-switch builds nothing: `incant-grammar-switched-off' says which are
-off."
+switch builds nothing: `incant-grammar-tags' says which are on."
   (delete-dups (append (when (memq 'awake (incant-grammar--parts vocabulary))
                          (mapcan (lambda (c) (copy-sequence (cdr c))) incant-grammar--user-commands))
                        (incant-grammar--own-templates vocabulary))))
 
-(defun incant-grammar-switched-off (vocabulary)
-  "Ids of the templates of VOCABULARY's grammar switched off here, sorted:
-those of the user's rules not interactive in the current buffer, but
-for any an interactive rule or incant.el says too."
-  (when (and incant-grammar--user-commands (memq 'awake (incant-grammar--parts vocabulary)))
-    (let* ((active (incant-grammar--user-active vocabulary))
-           (on (append (mapcan (lambda (c) (copy-sequence (cdr c))) active)
-                       (incant-grammar--own-templates vocabulary))))
-      (sort (delete-dups (seq-remove (lambda (tm) (member tm on))
-                                     (mapcan (lambda (c) (copy-sequence (cdr c)))
-                                             (seq-difference incant-grammar--user-commands active))))
-            #'string<))))
+;; Incant hears a template or a rule's alternative while one of its tags
+;; is on.  A rule of the user's has two: whether it may be said alone here
+;; and whether others may use it differ.
+
+(defun incant-grammar--alone-tag (rule)
+  "The tag of the templates of the user's RULE."
+  (format "alone/%s" rule))
+
+(defun incant-grammar--rule-tag (rule)
+  "The tag of the vocabulary rule the user's RULE is said through."
+  (format "rule/%s" rule))
+
+(defun incant-grammar--template-tags (template own)
+  "The tags of TEMPLATE, those of each of the user's rules that says it,
+or nil when it is one of OWN, the command set's, which is always heard."
+  (unless (member template own)
+    (seq-keep (pcase-lambda (`(,rule . ,templates))
+                (when (member template templates) (incant-grammar--alone-tag rule)))
+              incant-grammar--user-commands)))
+
+(defun incant-grammar--said-through (name)
+  "The user's rule, a symbol, said through the vocabulary rule NAME, or nil:
+one that others use, or an interface's provider."
+  (if-let* ((id (cadr (assoc name incant-grammar--user-providers))))
+      (intern id)
+    (incant-phony-user-rule name)))
+
+(defun incant-grammar-tags (vocabulary)
+  "The tags of VOCABULARY's grammar that are on in the current buffer,
+sorted: of the user's rules interactive here, and of those active here
+that others use or that provide an interface."
+  (sort (append
+         (when (memq 'awake (incant-grammar--parts vocabulary))
+           (mapcar (lambda (c) (incant-grammar--alone-tag (car c))) (incant-grammar--user-active vocabulary)))
+         (incant-grammar--with-modes
+          vocabulary
+          (lambda (grammar)
+            (seq-keep (lambda (name)
+                        (when-let* ((rule (incant-grammar--said-through name))
+                                    ((or (not (incant-compat-rule-defined-p rule grammar))
+                                         ;; Its modes are the vocabulary's.
+                                         (incant-compat-defined-p rule grammar)
+                                         (incant-compat-rule-active-p rule grammar))))
+                          (incant-grammar--rule-tag rule)))
+                      (mapcar #'car (append incant-grammar--user-rules incant-grammar--user-providers))))))
+        #'string<))
+
+(defun incant-grammar-every-tag (grammar)
+  "Every tag of GRAMMAR, as the helper is sent it."
+  (delete-dups
+   (seq-mapcat (lambda (said) (and (consp said) (append (alist-get 'when said) nil)))
+               (append (alist-get 'templates grammar)
+                       (seq-mapcat (lambda (rule) (append (cdr rule) nil)) (alist-get 'rules grammar))))))
 
 (defvar incant-grammar--literals nil
   "Cons of what `incant-grammar-literals' was made from and its value.")
@@ -536,6 +583,14 @@ for any an interactive rule or incant.el says too."
         (setq incant-grammar--literals (cons key (nreverse literals)))))
     (cdr incant-grammar--literals)))
 
+(defun incant-grammar--dictation-p (template rules)
+  "Whether TEMPLATE is <text> and nothing else, or one of the user's RULES
+that is, repeated or not."
+  (or (equal template "<text>")
+      (and (string-match "\\`<\\(user-rule/[^<>:]+\\)>\\+?\\'" template)
+           (pcase (cdr (assoc (match-string 1 template) rules))
+             (`(,only) (incant-grammar--dictation-p only rules))))))
+
 (defun incant-grammar-protocol-vocabulary (vocabulary)
   "The grammar the helper is sent for VOCABULARY.  Each template's id is
 its text as written, and its text as said.  In a vocabulary that does
@@ -544,6 +599,7 @@ and the drop phrase are, and the chain's ends end it."
   (let* ((templates (incant-grammar--sent-templates vocabulary))
          (rules (incant-grammar-rules vocabulary))
          (slots (incant-grammar-slots))
+         (own (incant-grammar--own-templates vocabulary))
          (used (incant-grammar--used templates rules))
          (chained (incant-grammar-chained-p vocabulary))
          (drop (incant-grammar--get 'drop))
@@ -554,24 +610,30 @@ and the drop phrase are, and the chain's ends end it."
                           used))
          (sent-rules (seq-keep (lambda (name)
                                  (when-let* ((rule (assoc name rules)))
-                                   (let ((id (cadr (assoc name incant-grammar--user-providers))))
+                                   (let ((id (cadr (assoc name incant-grammar--user-providers)))
+                                         (user (incant-grammar--said-through name)))
                                      (cons (intern name)
                                            (vconcat (mapcar (lambda (a)
                                                               (let ((said (incant-grammar--said a t)))
-                                                                (if id `((text . ,said) (id . ,id)) said)))
+                                                                (if (not user) said
+                                                                  `((text . ,said)
+                                                                    ,@(when id `((id . ,id)))
+                                                                    (when . [,(incant-grammar--rule-tag user)])))))
                                                             (cdr rule)))))))
                                used)))
-    `((schema . 1)
+    `((schema . 2)
       (extensions . ["meanings/1"])
       (templates . ,(vconcat
                      (mapcar (lambda (tm)
                                `((id . ,tm)
                                  (text . ,(incant-grammar--said tm t))
-                                 ,@(cond ((or (not chained) (equal tm "<text>") (equal tm drop))
+                                 ,@(cond ((or (not chained) (incant-grammar--dictation-p tm rules) (equal tm drop))
                                           '((chain . "alone")))
                                          ((member tm ends) '((chain . "end")))
                                          ((assoc tm incant-grammar--user-marks)
-                                          `((chain . ,(cdr (assoc tm incant-grammar--user-marks))))))))
+                                          `((chain . ,(cdr (assoc tm incant-grammar--user-marks))))))
+                                 ,@(when-let* ((tags (incant-grammar--template-tags tm own)))
+                                     `((when . ,(vconcat tags))))))
                              templates)))
       ,@(when lists `((lists . ,lists)))
       ,@(when sent-rules `((rules . ,sent-rules)))

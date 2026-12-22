@@ -21,14 +21,16 @@
 (phony-define-dictionary incant-fixture-tool :module incant-fixture nil)
 
 (phony-defun incant-fixture-basket/default ((fruit incant-fixture-fruit))
-  :module incant-fixture :interactive nil :mode (global incant-fixture-vocabulary-awake)
+  :module incant-fixture :interactive nil
+  :mode (global incant-fixture-vocabulary-awake incant-fixture-vocabulary-lispwords)
   fruit)
 
 (phony-define-interface incant-fixture-basket
-  :module incant-fixture :default incant-fixture-basket/default :mode (global incant-fixture-vocabulary-awake))
+  :module incant-fixture :default incant-fixture-basket/default
+  :mode (global incant-fixture-vocabulary-awake incant-fixture-vocabulary-lispwords))
 
 ;; Renamable literals: a dictionary of one entry each.
-(dolist (literal '("say hello" "plant" "pick" "use" "dictation mode" "command mode" "eval now" "lisp mode"))
+(dolist (literal '("say hello" "plant" "pick" "use" "dictation mode" "command mode" "eval now" "lisp mode" "quote"))
   (eval `(phony-define-dictionary ,(intern (concat "incant-fixture-literal/" (string-replace " " "-" literal)))
            :module incant-fixture '((,literal . ,literal)))
         t))
@@ -49,6 +51,7 @@ whose value is its bindings."
 (incant-fixture--template dictation command-mode (said incant-fixture-literal/command-mode))
 (incant-fixture--template dictation text (text phony--builtin-phrase))
 (incant-fixture--template lispwords eval-now (said incant-fixture-literal/eval-now))
+(incant-fixture--template lispwords quote-basket (said incant-fixture-literal/quote) (basket incant-fixture-basket))
 
 (defvar incant-fixture-tools '("saw")
   "The words of the tool slot.")
@@ -109,6 +112,7 @@ whose value is its bindings."
                   (incant-fixture-literal/command-mode :literal "command mode")
                   (incant-fixture-literal/eval-now :literal "eval now")
                   (incant-fixture-literal/lisp-mode :literal "lisp mode")
+                  (incant-fixture-literal/quote :literal "quote")
                   (incant-fixture-awake/say-hello)
                   (incant-fixture-awake/plant-fruit)
                   (incant-fixture-awake/pick-basket)
@@ -117,7 +121,8 @@ whose value is its bindings."
                   (incant-fixture-awake/lisp-mode)
                   (incant-fixture-dictation/command-mode)
                   (incant-fixture-dictation/text)
-                  (incant-fixture-lispwords/eval-now))
+                  (incant-fixture-lispwords/eval-now)
+                  (incant-fixture-lispwords/quote-basket))
           :version 1
           :parts (awake dictation lispwords)
           :mixes ((lisp lispwords awake))

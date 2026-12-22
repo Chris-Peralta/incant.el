@@ -11,8 +11,8 @@
 ;; Emacs restarts; with `incant-transport' `stdio' it runs
 ;; `incant stdio' as its own process.  incant.el sends each vocabulary it
 ;; listens with as a grammar, `setGrammar', and listens with it,
-;; `setContext'; runtime slots that change, and the user's rules not
-;; interactive here, switched off, are sent alone, `updateGrammar'.
+;; `setContext'; runtime slots that change, and the tags of the user's
+;; rules said here, are sent alone, `updateGrammar'.
 ;; Recognized phrases come as requests, which incant.el answers once
 ;; their commands have run or been refused.  The helper hears the
 ;; sleep words and the wake phrase itself and reports its state.
@@ -25,9 +25,9 @@
 (require 'incant-grammar)
 (require 'incant-actions)
 
-(defconst incant-protocol-version 5)
+(defconst incant-protocol-version 6)
 
-(defconst incant-schema-version 1
+(defconst incant-schema-version 2
   "The grammar schema incant.el sends.")
 
 (defconst incant--helper-file
@@ -106,9 +106,9 @@ have changed since the speech."
 
 (defvar incant--connection nil "The helper's `jsonrpc' connection.")
 (defvar incant--sent nil
-  "Alist from each vocabulary sent to (KEY GRAMMAR OFF): its
+  "Alist from each vocabulary sent to (KEY GRAMMAR TAGS): its
 `incant-grammar-protocol-key', the grammar sent for it, and the
-templates switched off, `unsent' before any are.")
+tags that are on, `unsent' before any are.")
 (defvar incant--grammars-sent nil
   "The vocabularies sent on this connection.  Incant may still hear one
 whose `incant--sent' entry a refusal forgot; a phrase of any other is
@@ -261,29 +261,28 @@ as an alist of (NAME . ENTRIES), or t when more changed."
 
 (defun incant--send-grammar (vocab refused)
   "Send VOCAB's grammar unless the helper has it as it is now: whole, or
-only the runtime slots that changed and the user's rules switched off
-here, in one `updateGrammar'.  REFUSED is called if the helper refuses
-it."
+only the runtime slots that changed and the tags on here, in one
+`updateGrammar'.  REFUSED is called if the helper refuses it."
   (let* ((key (incant-grammar-protocol-key vocab))
          (sent (alist-get vocab incant--sent))
          (name (symbol-name vocab))
-         (off (incant-grammar-switched-off vocab))
-         ;; Incant keeps a grammar's templates switched off across connections.
-         (off-changed (not (equal off (if sent (nth 2 sent) 'unsent))))
+         (tags (incant-grammar-tags vocab))
+         ;; Incant keeps a grammar's tags across connections.
+         (tags-changed (not (equal tags (if sent (nth 2 sent) 'unsent))))
          (grammar (unless (equal key (car sent)) (incant-grammar-protocol-vocabulary vocab)))
          (lists (cond ((not grammar) nil)
                       (sent (incant--changed-lists (nth 1 sent) grammar))
                       (t t))))
     ;; Recorded before sending: a refusal read while sending forgets it.
-    (setf (alist-get vocab incant--sent) (list key (or grammar (nth 1 sent)) off))
+    (setf (alist-get vocab incant--sent) (list key (or grammar (nth 1 sent)) tags))
     (cl-pushnew vocab incant--grammars-sent)
     (when (eq lists t)
       (incant--request "setGrammar" `((name . ,name) (grammar . ,grammar)) nil refused))
-    (when (or (consp lists) off-changed)
+    (when (or (consp lists) tags-changed)
       (incant--request "updateGrammar"
                         `((name . ,name)
                           ,@(when (consp lists) `((lists . ,lists)))
-                          ,@(when off-changed `((off . ,(vconcat off)))))
+                          ,@(when tags-changed `((tags . ,(vconcat tags)))))
                         nil refused))))
 
 (defconst incant--taken-back -32003

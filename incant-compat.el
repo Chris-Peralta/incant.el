@@ -209,6 +209,15 @@ those phony makes."
   "The modes under which rule NAME is active, nil for always."
   (remq 'global (phony--rule-modes (incant-compat--rule name grammar))))
 
+(defun incant-compat-modes (grammar)
+  "Every mode a rule of GRAMMAR is active under."
+  (remq 'global (delete-dups (mapcan (lambda (rule) (copy-sequence (phony--rule-modes rule)))
+                                     (phony--get-rules grammar)))))
+
+(defun incant-compat-rule-active-p (name grammar)
+  "Whether rule NAME can be matched now, by its own modes."
+  (and (phony--rule-active-p (incant-compat--rule name grammar)) t))
+
 (defun incant-compat-dictionary-words (name grammar)
   "The words of the entries of dictionary NAME, in order."
   (mapcar #'car (phony--dictionary-mapping (incant-compat--rule name grammar))))
@@ -429,31 +438,31 @@ non-nil when it is anchored there."
   "The grammar phony last gave the incant.el engine.")
 
 (defvar incant-compat--active nil
-  "The user's rules that could be said alone when last synced.")
+  "What `incant-compat--active' gave when last synced.")
 
-(defun incant-compat--active (rules grammar)
-  "The names of the user's rules among the interactive wrappers RULES of
-GRAMMAR."
+(defun incant-compat--active (grammar)
+  "The user's rules of GRAMMAR active now: the name of each that can be
+said alone, by its wrapper, and (NAME) for each rule with modes of its
+own, which others may refer to or the command set's through an interface."
   (seq-keep (lambda (rule)
-              (and-let* (((phony--rule-generated-p rule))
-                         ((phony--procedure-rule-p rule))
-                         (name (incant-compat--wrapped rule))
-                         ((not (incant-compat-defined-p name grammar)))
-                         ;; RULES may be of the grammar exported before GRAMMAR.
-                         (wrapped (phony--get-rule name grammar))
-                         ((phony--rule-active-p wrapped)))
-                name))
-            rules))
+              (if (phony--rule-generated-p rule)
+                  (and-let* (((phony--procedure-rule-p rule))
+                             (name (incant-compat--wrapped rule))
+                             ((not (incant-compat-defined-p name grammar)))
+                             (wrapped (phony--get-rule name grammar))
+                             ((phony--rule-active-p wrapped)))
+                    name)
+                (and-let* (((not (phony--rule-always-active-p rule)))
+                           (name (phony--rule-name rule))
+                           ((not (incant-compat-defined-p name grammar))))
+                  (list name))))
+            (seq-filter #'phony--rule-active-p (phony--get-rules grammar))))
 
 (cl-defmethod phony--backend-sync-grammar ((_engine (eql 'incant)) grammar)
   "Say the user's rules of GRAMMAR and warn of those incant.el cannot."
   (cl-incf incant-compat-definitions-tick)
   (setq incant-compat--engine-grammar grammar
-        incant-compat--active (incant-compat--active
-                                (seq-filter (lambda (rule) (and (phony--rule-active-p rule)
-                                                                (phony--rule-reachable-p rule)))
-                                            (phony--get-rules grammar))
-                                grammar))
+        incant-compat--active (incant-compat--active grammar))
   (incant-grammar-sync-user grammar t))
 
 (cl-defmethod phony--backend-sync-dictionaries ((_engine (eql 'incant)) _dictionaries)
@@ -462,11 +471,12 @@ these before it has the grammar it last gave the engine."
   (when incant-compat--engine-grammar
     (incant-grammar-sync-user-dictionaries incant-compat--engine-grammar)))
 
-(cl-defmethod phony--backend-sync-active-rules ((_engine (eql 'incant)) rules)
-  "Say the user's rules that are interactive now, when that changed:
-phony calls this whenever Emacs is idle."
+(cl-defmethod phony--backend-sync-active-rules ((_engine (eql 'incant)) _rules)
+  "Say the user's rules that are active now, when that changed:
+phony calls this whenever Emacs is idle, with only the rules its own
+grammar reaches."
   (when-let* ((grammar incant-compat--engine-grammar))
-    (let ((active (incant-compat--active rules grammar)))
+    (let ((active (incant-compat--active grammar)))
       (unless (equal active incant-compat--active)
         (setq incant-compat--active active)
         (incant-grammar-sync-user grammar)

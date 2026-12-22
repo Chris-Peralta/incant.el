@@ -349,13 +349,24 @@ member on its own line.  An alist is an object, a vector an array."
 
 ;;;; User rules
 
+(defun incant-phony--escaped (symbol)
+  "SYMBOL's name with what a template's <name> cannot hold as %HEX;."
+  (replace-regexp-in-string "[][{}<>:+%[:blank:]\n\r\f\v]" (lambda (s) (format "%%%x;" (aref s 0)))
+                            (symbol-name symbol) t t))
+
+(defun incant-phony--unescaped (name)
+  "The symbol whose `incant-phony--escaped' name is NAME."
+  (intern (replace-regexp-in-string "%\\([0-9a-f]+\\);"
+                                    (lambda (s) (string (string-to-number (substring s 1 -1) 16)))
+                                    name t t)))
+
 (defun incant-phony-user-slot (dictionary)
   "The slot a user's DICTIONARY, a symbol, is said through."
-  (format "user-%s" dictionary))
+  (concat "user-" (incant-phony--escaped dictionary)))
 
 (defun incant-phony-user-dictionary (slot)
   "The user's dictionary, a symbol, said through SLOT."
-  (intern (string-remove-prefix "user-" slot)))
+  (incant-phony--unescaped (string-remove-prefix "user-" slot)))
 
 (defun incant-phony-normalize (text)
   "TEXT as Incant writes what it hears: lower case, in words of letters,
@@ -398,7 +409,30 @@ a user's provider replaces, or a user's."
 `incant-phony--user-text' has it.  An incant.el rule is said by its words,
 an interface by its provider, a dictionary by its `user-' slot, a
 procedure rule with one alternative in place and other rules as rules of
-their own."
+their own, as is any of the user's with modes, which has a tag of its
+own."
+  (let ((text (incant-phony--user-said symbol grammar exported needs))
+        (name (incant-phony--user-rule-name symbol)))
+    (if (or (memq symbol '(phony--builtin-phrase phony--builtin-word))
+            (incant-compat-defined-p symbol grammar)
+            (null (incant-compat-rule-modes symbol grammar))
+            (equal text (format "<%s>" name)))
+        text
+      (push (list name text) (car needs))
+      (format "<%s>" name))))
+
+(defun incant-phony--user-rule-name (symbol)
+  "The name of the vocabulary rule a user's rule SYMBOL is said through."
+  (concat "user-rule/" (incant-phony--escaped symbol)))
+
+(defun incant-phony-user-rule (name)
+  "The user's rule, a symbol, said through the vocabulary rule NAME, or nil."
+  (when (string-prefix-p "user-rule/" name)
+    (incant-phony--unescaped (string-remove-prefix "user-rule/" name))))
+
+(defun incant-phony--user-said (symbol grammar exported needs)
+  "The text of a reference to SYMBOL, as for `incant-phony--user-reference',
+whatever its modes."
   (pcase symbol
     ('phony--builtin-phrase "<text>")
     ('phony--builtin-word "<word>")
@@ -441,7 +475,7 @@ their own."
                           (mapcar (lambda (p) (incant-phony--user-text p grammar exported needs))
                                   (incant-phony--top (incant-compat-rule-pattern symbol grammar)))
                         (incant-phony--user-open symbol grammar exported needs)))
-                     (name (format "user-rule/%s" symbol)))
+                     (name (incant-phony--user-rule-name symbol)))
                 (cond
                  ((and procedure (null (cdr alternatives))) (cons (car alternatives) needs))
                  (t (cons (format "<%s>" name) (cons (cons (cons name alternatives) (car needs)) (cdr needs)))))))))

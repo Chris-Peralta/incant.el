@@ -17,7 +17,7 @@
 
 (require 'incant-process)
 
-(defconst incant-helper-version "0.3.0"
+(defconst incant-helper-version "0.4.0"
   "The Incant release incant.el installs and is checked against, its tag
 without the v.  tools/incant-bin.sh reads it.")
 

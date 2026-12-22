@@ -168,9 +168,9 @@ or nil when one of them means nothing."
   "The helper that parses typed words, a `incant-connection'.")
 
 (defvar incant-parse--sent nil
-  "Alist from each vocabulary to (KEY OFF): the `incant-grammar-protocol-key'
+  "Alist from each vocabulary to (KEY TAGS): the `incant-grammar-protocol-key'
 of the grammar last sent for it, or the grammar itself when it was
-given, and the templates last switched off in it.")
+given, and the tags last on in it.")
 
 (defvar incant-parse--base nil
   "A list of the base change last sent, or nil before one is.")
@@ -226,23 +226,24 @@ given, and the templates last switched off in it.")
 
 (defun incant-parse--vocabulary (vocabulary &optional grammar)
   "Give the parser the base change and VOCABULARY's grammar, or GRAMMAR,
-each if it changed since it was last sent.  A grammar is heard with the
-base it was sent after, so a changed base sends each grammar again."
+each if it changed since it was last sent, every tag of a GRAMMAR on.  A
+grammar is heard with the base it was sent after, so a changed base
+sends each grammar again."
   (let ((base (incant-grammar-base-change)))
     (unless (equal (list base) incant-parse--base)
       (incant-parse--send "setBase" `((change . ,(or base (make-hash-table)))))
       (setq incant-parse--base (list base) incant-parse--sent nil)))
   (unless (eq vocabulary 'asleep)
     (let ((key (or grammar (incant-grammar-protocol-key vocabulary)))
-          (off (unless grammar (incant-grammar-switched-off vocabulary)))
+          (tags (if grammar (incant-grammar-every-tag grammar) (incant-grammar-tags vocabulary)))
           (sent (alist-get vocabulary incant-parse--sent))
           (name (symbol-name vocabulary)))
       (unless (equal key (car sent))
         (incant-parse--send "setGrammar" `((name . ,name)
                                             (grammar . ,(or grammar (incant-grammar-protocol-vocabulary vocabulary))))))
-      (unless (and sent (equal off (cadr sent)))
-        (incant-parse--send "updateGrammar" `((name . ,name) (off . ,(vconcat off)))))
-      (setf (alist-get vocabulary incant-parse--sent) (list key off)))))
+      (unless (and sent (equal tags (cadr sent)))
+        (incant-parse--send "updateGrammar" `((name . ,name) (tags . ,(vconcat tags)))))
+      (setf (alist-get vocabulary incant-parse--sent) (list key tags)))))
 
 (defun incant-parse--state-command (id words)
   "The command the helper's state change ID, said as WORDS, runs here."
@@ -373,8 +374,9 @@ templates said alone, and with the user's rules COMMANDS, as
 their templates first, its id \"<user N>\" for its place in them."
   (let* ((state (incant-grammar--user-state commands nil))
          (incant-grammar--user-commands (nth 0 state))
-         (incant-grammar--user-rules (nth 1 state))
-         (incant-grammar--user-slots (nth 2 state))
+         ;; The user's providers stay, and what they use.
+         (incant-grammar--user-rules (append (nth 1 state) incant-grammar--user-rules))
+         (incant-grammar--user-slots (append (nth 2 state) incant-grammar--user-slots))
          (incant-grammar--user-marks (nth 3 state))
          (grammar (copy-alist (incant-grammar-protocol-vocabulary 'awake)))
          (sent (alist-get 'templates grammar))
@@ -472,7 +474,7 @@ meanwhile, the first lint is stopped and its CALLBACK never runs."
   "Why incant.el leaves out the user's provider of INTERFACE, EXPORT as
 `incant-phony-user-providers' gives it, or nil: it refers to INTERFACE
 itself, or for a phrase of its it fails or gives a value the command
-set's check refuses."
+set's check refuses, whatever modes are on."
   (let ((provider (plist-get export :provider))
         (check (alist-get interface incant-provider-checks)))
     (if (incant-grammar-refers-p export (incant-phony--name interface))
@@ -489,7 +491,9 @@ set's check refuses."
                                  (plist-get export :alternatives))))
            (phrase (string-join words " ")))
       (condition-case err
-          (let ((value (incant-parse--provider-value provider phrase)))
+          (let ((value (let ((global-minor-modes (append (incant-compat-modes (incant-compat-grammar))
+                                                         global-minor-modes)))
+                         (incant-parse--provider-value provider phrase))))
             (unless (or (not check) (funcall check value))
               (format "`%s' gives %S for \"%s\", not what `%s' takes" provider value phrase interface)))
         (error (format "`%s' fails on \"%s\": %s" provider phrase (error-message-string err))))))))
