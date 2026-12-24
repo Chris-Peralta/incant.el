@@ -334,6 +334,43 @@ exported grammar."
   (let ((phony--exported-grammar (or grammar phony--exported-grammar)))
     (phony--evaluate-ast ast)))
 
+(defun incant-compat--as-said (ast grammar)
+  "AST, a rule's of GRAMMAR, in its interactive wrapper, as phony parses
+it.  The wrapper is the exported grammar's, which each export names
+anew, so AST can still be evaluated later; GRAMMAR learns that name."
+  (if-let* ((own (incant-compat--wrapper (car ast) grammar)))
+      (let ((name (phony--rule-name (or (and phony--exported-grammar
+                                             (incant-compat--wrapper (car ast) phony--exported-grammar))
+                                        own))))
+        (unless (phony--get-rule name grammar)
+          (puthash name own (phony--grammar-rules grammar)))
+        (list name ast))
+    ast))
+
+(defun incant-compat-evaluate-as-event (words ast grammar)
+  "Run AST, WORDS as already parsed in GRAMMAR, through
+`phony-evaluate-as-event', and return once it ran, signaling its error.
+phony's own parse could take another rule, and lacks a command set's.
+The commands phony queues run here instead, but after phony returns,
+since phony then selects the window it was called in."
+  (let ((parse (symbol-function 'phony-parser--parse-utterance))
+        (generate (symbol-function 'simulacrum-generate-event))
+        (ast (incant-compat--as-said ast grammar))
+        (phony--exported-grammar grammar)
+        (queued nil))
+    (cl-letf (((symbol-function 'phony-parser--parse-utterance)
+               (lambda (utterance &rest args)
+                 (if (equal utterance words) (list (list ast))
+                   (apply parse utterance args))))
+              ((symbol-function 'simulacrum-generate-event)
+               (lambda (type &rest data)
+                 (if (eq type 'phony-command) (push (car data) queued)
+                   (apply generate type data)))))
+      (phony-evaluate-as-event words))
+    (dolist (command (nreverse queued))
+      (with-current-buffer (window-buffer (selected-window))
+        (incant-compat-evaluate-ast command grammar)))))
+
 (defun incant-compat-ast-rule (ast &optional grammar)
   "The name of the rule AST is a match of, or nil.  A match of a
 generated wrapper names the rule it forwards to."

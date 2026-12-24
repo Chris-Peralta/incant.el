@@ -20,7 +20,8 @@ refused. Words typed rather than said, as `M-x incant-run-command`
 takes them, go to a second `incant stdio -parse-only`, which loads no
 model. A user's own phony command is parsed by phony: Incant names the
 rule and its words, and phony parses those words against that rule
-alone.
+alone. It runs through `phony-evaluate-as-event` and your
+`phony-ast-evaluation-function`, as with any phony engine.
 
 ## Commands
 

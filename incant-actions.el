@@ -365,12 +365,12 @@ prompt that is open as \\[abort-recursive-edit] does."
   (user-error "%s" message))
 
 (cl-defun incant--run-phony (&key rule words &allow-other-keys)
-  "Run the user's phony RULE, said as WORDS, as phony evaluates it,
-through `incant-run-function'."
+  "Run the user's phony RULE, said as WORDS, with
+`phony-evaluate-as-event', through `incant-run-function'."
   (pcase-let ((`(,ast . ,grammar) (or (incant-grammar-parse-user rule words (incant-listening-vocabulary))
                                       (user-error "`%s' does not take \"%s\"" rule words))))
     (incant--run-with-done (lambda (done)
-                             (incant-compat-evaluate-ast ast grammar)
+                             (incant-compat-evaluate-as-event words ast grammar)
                              (funcall done nil)
                              nil))))
 

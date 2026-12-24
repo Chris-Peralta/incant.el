@@ -453,6 +453,110 @@ command's words, and not of one with words of its own."
                       (prin1 (list incant-mode phony-recognition-engine))))))
     (should (string-suffix-p "(t incant \"hello\")\"\"(nil nil)" (string-trim out)))))
 
+(defmacro incant-test-with-hum (body &rest forms)
+  "Run FORMS in a buffer with the user's rule \"hum\", which does BODY."
+  (declare (indent 1))
+  `(unwind-protect
+       (progn
+         (phony-defun incant-test-hum "hum" :interactive t ,body)
+         (incant-grammar-sync-user (incant-compat-grammar))
+         (incant-test-in-buffer ,@forms))
+     (phony-remove-rule 'incant-test-hum)
+     (incant-grammar-sync-user (incant-compat-grammar))))
+
+(ert-deftest incant-a-users-rule-goes-through-phony-evaluate-as-event ()
+  (incant-test-with-hum (insert "hum")
+    (let* ((heard nil)
+           (hear (lambda (words) (push words heard))))
+      (advice-add 'phony-evaluate-as-event :before hear)
+      (unwind-protect (incant-test-say "hum")
+        (advice-remove 'phony-evaluate-as-event hear))
+      (should (equal heard '("hum")))
+      (should (equal (buffer-string) "hum")))))
+
+(ert-deftest incant-a-users-evaluation-function-runs-their-rules-in-chain-order ()
+  (incant-test-with-hum (insert "hum")
+    (let ((phony-ast-evaluation-function (lambda (ast) (insert "<") (phony-generate-event ast))))
+      (incant-test-say "hum then plant pear")
+      (should (equal (buffer-string) "<humpear")))))
+
+(ert-deftest incant-a-users-evaluation-function-may-queue-a-command-twice ()
+  (incant-test-with-hum (insert "hum")
+    (let ((phony-ast-evaluation-function (lambda (ast) (phony-generate-event ast) (phony-generate-event ast))))
+      (incant-test-say "hum then plant pear")
+      (should (equal (buffer-string) "humhumpear")))))
+
+(ert-deftest incant-a-command-a-users-evaluation-function-copies-still-stops-its-chain ()
+  (incant-test-with-hum (error "Flat")
+    (let* ((phony-ast-evaluation-function (lambda (ast) (phony-generate-event (copy-tree ast))))
+           (results nil)
+           (incant-command-functions (list (lambda (text result) (push (list text result) results)))))
+      (incant-test-say "hum then plant pear")
+      (should (equal results '(("hum" failed))))
+      (should (equal (buffer-string) "")))))
+
+(ert-deftest incant-a-hook-may-have-phony-evaluate-the-words-first ()
+  (incant-test-with-hum (insert "hum")
+    (let ((hook (lambda (words) (phony-evaluate words) (insert "|"))))
+      (advice-add 'phony-evaluate-as-event :before hook)
+      (unwind-protect (incant-test-say "hum then plant pear")
+        (advice-remove 'phony-evaluate-as-event hook))
+      (should (equal (buffer-string) "hum|humpear")))))
+
+(ert-deftest incant-a-users-evaluation-function-gets-what-phonys-own-parse-gives ()
+  "Also one it keeps, and evaluates once phony's own grammar is back."
+  (incant-test-with-hum (insert "hum")
+    (let* ((phony--exported-grammar (incant-compat-grammar))
+           (given nil)
+           (phony-ast-evaluation-function (lambda (ast) (push ast given))))
+      (phony-evaluate-as-event "hum")
+      (incant-test-say "hum")
+      (should (= (length given) 2))
+      (should (equal (car given) (cadr given)))
+      (should (equal (buffer-string) ""))
+      (incant-compat-evaluate-ast (car given))
+      (should (equal (buffer-string) "hum")))))
+
+(ert-deftest incant-a-command-runs-in-the-buffer-a-users-evaluation-function-shows ()
+  (incant-test-with-hum (insert "hum")
+    (let* ((first (current-buffer))
+           (shown (generate-new-buffer "shown"))
+           (phony-ast-evaluation-function (lambda (ast) (switch-to-buffer shown) (phony-generate-event ast))))
+      (unwind-protect
+          (progn
+            (incant-test-say "hum")
+            (should (equal (with-current-buffer shown (buffer-string)) "hum"))
+            (should (equal (with-current-buffer first (buffer-string)) "")))
+        (kill-buffer shown)))))
+
+(ert-deftest incant-a-users-rule-that-fails-drops-the-rest-of-its-chain ()
+  (incant-test-with-hum (error "Flat")
+    (let* ((results nil)
+           (incant-command-functions (list (lambda (text result) (push (list text result) results)))))
+      (incant-test-say "hum then plant pear")
+      (should (equal results '(("hum" failed))))
+      (should (equal (buffer-string) "")))))
+
+(ert-deftest incant-a-users-rule-may-select-another-window ()
+  (incant-test-with-hum (other-window 1)
+    (let ((other (split-window)))
+      (incant-test-say "hum")
+      (should (eq (selected-window) other)))))
+
+(ert-deftest incant-the-users-evaluation-function-is-kept-while-the-mode-is-on ()
+  :tags '(incant)
+  (let ((out (incant-test-batch
+              `(progn (require 'incant)
+                      (setq incant-parse-program ,incant-parse-program
+                            phony-ast-evaluation-function
+                            (lambda (ast) (insert "<") (phony-generate-event ast)))
+                      (phony-defun incant-test-hello "hello there" :interactive t (insert "hello"))
+                      (incant-mode 1)
+                      (switch-to-buffer (generate-new-buffer "said"))
+                      (incant-run-command "hello there")
+                      (prin1 (buffer-string))))))
+    (should (string-suffix-p "\"<hello\"" (string-trim out)))))
+
 (ert-deftest incant-a-missing-command-set-warns-and-leaves-the-users-rules ()
   (let ((out (incant-test-batch
               '(progn (require 'incant)
