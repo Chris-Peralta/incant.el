@@ -165,10 +165,12 @@ and return its result and the question."
       (should (null result))
       (dolist (file (list (concat incant--command-model ".tar.bz2") (concat incant--dictation-model ".tar.bz2") "silero_vad.onnx"))
         (should (string-search (concat incant--models-url file) question)))
+      (should (string-search (concat incant--wake-models-url incant--wake-model ".tar.bz2") question))
       (should (equal (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))
                      (list (concat "allow " (incant--emacs-executable))
                            (concat "model add -yes " incant--command-model)
-                           (concat "model add -yes " incant--dictation-model))))
+                           (concat "model add -yes " incant--dictation-model)
+                           (concat "model add -yes " incant--wake-model))))
       (should (seq-find (lambda (m) (string-match-p "10 MB of 20 MB" m)) messages)))))
 
 (ert-deftest incant-setup-models-approves-emacs-though-a-download-fails ()

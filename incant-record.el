@@ -52,6 +52,7 @@ buffer, to save there what they need to replay it.")
         (incant--request "record" '((path . "")))
         (remove-hook 'incant-event-functions #'incant--record-event)
         (setq incant--recording nil)
+        (when (and incant--restart-pending (incant-running-p)) (incant--restart))
         (message "incant: recording saved in %s" dir))
     (let ((dir (file-name-as-directory
                 (expand-file-name (format-time-string "%Y%m%d-%H%M%S") incant-record-directory))))

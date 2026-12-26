@@ -81,7 +81,8 @@ with Incant's release key, which incant.el carries
 (`incant-release-key`), and names that release, checks the archive
 against it, and unpacks it into `~/.emacs.d/incant/`. Then
 `incant-setup-models` shows the URLs of the models it will download
-from Sherpa-ONNX's release, and once you agree runs `incant model add`,
+from Sherpa-ONNX's releases, the one that hears the wake phrase while
+asleep among them, and once you agree runs `incant model add`,
 which downloads them into Incant's data directory, each checked against
 the release's `checksum.txt`, and `incant allow`, which approves this
 Emacs. It needs `curl`, `tar` and `ssh-keygen`, which Linux and macOS
@@ -98,7 +99,7 @@ incant-setup-models`.
 To change the model, run `incant model set NAME` in a shell (`incant
 model search` lists them): it swaps a running daemon's model with
 Emacs connected. A model or mode flag in `incant-args` (`-mode`,
-`-model`, `-dictation-model`) overrides `incant model set`, and takes
+`-model`, `-dictation-model`, `-wake-model`) overrides `incant model set`, and takes
 effect only once no other client is connected to the daemon.
 
 ### Example config

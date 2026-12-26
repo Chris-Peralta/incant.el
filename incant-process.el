@@ -65,19 +65,41 @@ takes effect only once no other client is connected to the daemon."
   :type '(repeat string)
   :group 'incant)
 
+(defvar incant--restart-pending nil
+  "Non-nil when a setting waits for the recording to stop.")
+
+(defun incant--set-and-restart (sym val)
+  "Set option SYM to VAL, restarting a running helper if that changes it."
+  (let ((changed (and (boundp sym) (not (equal (symbol-value sym) val)))))
+    (set-default sym val)
+    (when (and changed (fboundp 'incant-running-p) (incant-running-p))
+      (if (bound-and-true-p incant--recording)
+          (progn (setq incant--restart-pending t)
+                 (message "incant: `%s' applies when the recording stops" sym))
+        (incant--restart)))))
+
+(defcustom incant-trailing-silence nil
+  "Seconds of silence that end what you say, or nil for what the model needs.
+That is 0.3 for Incant's default model.  A shorter wait runs commands
+sooner, but a pause inside a command may cut it in two.  A streaming
+model needs a longer one, 0.9 for the 480 ms model, and Incant warns of
+a number too short for it.
+Setting it with `setopt' restarts a running helper, once a recording of
+a session stops.  A `-trailing-silence' in `incant-args' wins."
+  :type '(choice (const :tag "What the model needs" nil) number)
+  :set (lambda (sym val)
+         (unless (or (null val) (and (numberp val) (> val 0)))
+           (user-error "incant: `%s' must be nil or a number above 0, not %S" sym val))
+         (incant--set-and-restart sym val))
+  :group 'incant)
+
 (defcustom incant-normalize-microphone t
   "Non-nil to bring a quiet or clipping microphone's speech to a normal level.
 The recognizer gets wrong words from speech under about -30 dBFS or
 over -10; this changes nothing for speech between.  Setting it with
 `setopt' restarts a running helper, unless it is recording a session."
   :type 'boolean
-  :set (lambda (sym val)
-         (let ((changed (and (boundp sym) (not (eq (symbol-value sym) val)))))
-           (set-default sym val)
-           (when (and changed (fboundp 'incant-running-p) (incant-running-p))
-             (if (bound-and-true-p incant--recording)
-                 (message "incant: the microphone setting applies when the recording stops")
-               (incant--restart)))))
+  :set #'incant--set-and-restart
   :group 'incant)
 
 (defcustom incant-explain-rejections nil
@@ -123,6 +145,9 @@ request of it, (BASE VOCABULARY KEY): nothing is sent while it stays so,
 as the helper would refuse it again.")
 (defvar incant--listening nil "Non-nil once the helper listens with the first vocabulary.")
 (defvar incant--muted nil "Non-nil while the helper's microphone is closed.")
+(defvar incant--asked nil
+  "The microphone's switches asked of the helper, an alist, until it
+answers: its state, which says what they became, comes first.")
 (defvar incant--held nil
   "Non-nil with push-to-talk: `hold' while the helper hears, `released'
 while it does not.")
@@ -245,7 +270,23 @@ as long as a first start's model download, so it has no deadline."
 
 (defun incant--set (switches)
   "Ask the helper to set SWITCHES, an alist of the fields of `state'."
-  (incant--request "set" switches))
+  (let* ((asked (cl-loop for (switch . value) in switches
+                         when (memq switch '(muted pushToTalk held))
+                         collect (cons switch (eq value t))))
+         (answered (lambda (_)
+                     ;; Not what was asked since.
+                     (setq incant--asked (seq-remove (lambda (a) (memq a asked)) incant--asked)))))
+    (setq incant--asked (append asked (seq-remove (lambda (a) (assq (car a) asked)) incant--asked)))
+    (incant--request "set" switches answered answered)))
+
+(defun incant--switch (switch)
+  "Whether SWITCH, `muted', `pushToTalk' or `held', is on once the helper
+has done what it was asked."
+  (alist-get switch incant--asked
+             (pcase switch
+               ('muted incant--muted)
+               ('pushToTalk (and incant--held t))
+               ('held (eq incant--held 'hold)))))
 
 (defun incant--changed-lists (old new)
   "The lists NEW, a grammar, changes from OLD when nothing else changed,
@@ -736,7 +777,7 @@ the wake phrase."
 (defun incant-toggle-mute ()
   "Close the microphone, or open it again."
   (interactive)
-  (if incant--muted (incant-unmute) (incant-mute)))
+  (if (incant--switch 'muted) (incant-unmute) (incant-mute)))
 
 (defun incant-hold ()
   "Push to talk: hear from now until `incant-release'.  Once held, the
@@ -786,7 +827,7 @@ choice, for every later start."
       (setq incant--connection nil incant--listening nil incant--sent nil incant--grammars-sent nil
             incant--context nil incant--phrases nil
             incant--sent-base nil incant--refused nil incant--level-requested nil incant--muted nil incant--held nil
-            incant-dictation-available t))
+            incant--asked nil incant--restart-pending nil incant-dictation-available t))
     (force-mode-line-update t)))
 
 ;;;; macOS microphone permission
@@ -856,7 +897,8 @@ which lets every program run from it record")))))
   (incant--macos-check)
   (setq incant--listening nil incant--sent nil incant--grammars-sent nil incant--context nil
         incant--sent-base nil incant--refused nil incant--replies nil
-        incant--warmed nil incant--muted nil incant--held nil incant--engine-asleep nil incant--approved t)
+        incant--warmed nil incant--muted nil incant--held nil incant--asked nil incant--engine-asleep nil incant--approved t
+        incant--restart-pending nil)
   (incant-set-state 'awake)
   (unless (timerp incant--warm-timer)
     (setq incant--warm-timer (run-with-idle-timer 2 t #'incant--warm)))
@@ -864,6 +906,8 @@ which lets every program run from it record")))))
         (incant-connect "incant"
                          `(,incant-program
                            ,(if (eq incant-transport 'daemon) "connect" "stdio")
+                           ,@(when incant-trailing-silence
+                               (list "-trailing-silence" (number-to-string incant-trailing-silence)))
                            ,@(unless incant-normalize-microphone '("-front-end" "none"))
                            ,@incant-args)
                          :log #'incant--log-message
@@ -891,10 +935,17 @@ which lets every program run from it record")))))
                    (message "incant: the helper did not answer; if it is old, M-x incant-install-helper updates it")))))
 
 (defun incant--restart ()
-  "Restart the helper, keeping the sleep state."
-  (let ((state incant-state))
+  "Restart the helper, keeping its sleep, mute and push-to-talk."
+  (let ((state incant-state)
+        (muted (incant--switch 'muted))
+        (push-to-talk (incant--switch 'pushToTalk))
+        (held (incant--switch 'held)))
     (incant--stop)
     (incant--start)
+    ;; Now, not once the helper answers: before the vocabulary, so
+    ;; nothing is heard between, and before what the user does next.
+    (when muted (incant--set '((muted . t))))
+    (when push-to-talk (incant--set `((pushToTalk . t) (held . ,(or held :json-false)))))
     (incant-set-state state)))
 
 (defun incant--stop (&optional no-wait)

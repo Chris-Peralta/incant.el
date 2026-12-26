@@ -17,7 +17,7 @@
 
 (require 'incant-process)
 
-(defconst incant-helper-version "0.4.0"
+(defconst incant-helper-version "0.5.0"
   "The Incant release incant.el installs and is checked against, its tag
 without the v.  tools/incant-bin.sh reads it.")
 
@@ -174,10 +174,13 @@ one the OS names, as Incant reads it, not a wrapper script that ran it."
         (string-remove-suffix " (deleted)" (file-symlink-p exe))
       (file-truename (expand-file-name invocation-name invocation-directory)))))
 
-;; The models incant model add downloads by default, from this release.
+;; The models incant model add downloads by default, from these releases.
 (defconst incant--models-url "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")
-(defconst incant--command-model "sherpa-onnx-nemo-streaming-fast-conformer-ctc-en-480ms")
+(defconst incant--wake-models-url "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/")
+(defconst incant--command-model "sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000")
 (defconst incant--dictation-model "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")
+(defconst incant--wake-model "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+  "The model that hears the wake phrase while asleep.")
 
 ;;;###autoload
 (defun incant-setup-models (&optional dictation callback)
@@ -187,8 +190,12 @@ area.  CALLBACK, if given, gets nil once done, or an error string."
   (interactive (list (y-or-n-p "Also download the dictation model (480 MB, uses 1 GB of memory)? ")))
   (unless (file-executable-p incant-program)
     (user-error "incant: incant is not at %s; M-x incant-install-helper downloads it" incant-program))
-  (let* ((models (cons incant--command-model (when dictation (list incant--dictation-model))))
-         (urls (append (mapcar (lambda (m) (concat incant--models-url m ".tar.bz2")) models)
+  (let* ((models `(,incant--command-model ,@(when dictation (list incant--dictation-model))
+                                          ,incant--wake-model))
+         (urls (append (mapcar (lambda (m)
+                                 (concat (if (equal m incant--wake-model) incant--wake-models-url incant--models-url)
+                                         m ".tar.bz2"))
+                               models)
                        (list (concat incant--models-url "silero_vad.onnx")))))
     (if (not (y-or-n-p (format "incant model add downloads what it lacks of:\n  %s\nDownload? "
                                (string-join urls "\n  "))))

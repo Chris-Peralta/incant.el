@@ -16,6 +16,8 @@
          ("C-c v m" . incant-toggle-mute)
          ("C-c v t" . incant-run-command)
          ("C-c v h" . incant-heard))
+  :custom
+  (incant-trailing-silence 0.3) ; Talon default, voice activity timeout
   :config
   (phony-define-dictionary my-places
     '(("notes" . "~/notes.org")
