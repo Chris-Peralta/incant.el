@@ -1,7 +1,7 @@
 ;;; incant.el --- Hear phony commands through Incant -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: AGPL-3.0-or-later
-;; Version: 0.0.3
+;; Version: 0.0.4
 ;; Package-Requires: ((emacs "30.1") (phony "4.2.0") (simulacrum "2.0.0"))
 ;; URL: https://github.com/Chris-Peralta/incant.el
 

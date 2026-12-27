@@ -17,7 +17,7 @@
 
 (require 'incant-process)
 
-(defconst incant-version "0.0.3"
+(defconst incant-version "0.0.4"
   "This incant.el's version, whose release has its models.
 The release workflow sets it, with the header's in incant.el.")
 
