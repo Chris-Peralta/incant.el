@@ -7,3 +7,6 @@
 
 # Dependencies tools/deps.sh and tools/incant-bin.sh fetch
 /.deps/
+
+# The release tools/package-release.sh packs
+/out/

@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'incant-install)
+(require 'lisp-mnt)
 
 (defun incant-test-sign (sums key)
   "Sign the file SUMS with KEY, an ssh private key file, as a release does."
@@ -130,6 +131,10 @@ BODY sees `dir', an empty install directory, `release', `root', and
       (accept-process-output nil 0.2)
       (should (equal calls '(nil))))))
 
+;; The release workflow reads the header, and the models' URL the constant.
+(ert-deftest incant-version-is-the-headers ()
+  (should (equal incant-version (lm-version (locate-library "incant.el")))))
+
 (defmacro incant-test-with-fake-incant (&rest body)
   "Run BODY with `incant-program' a script that records each run's
 arguments, a line each, in the file `args' names, and prints progress."
@@ -163,24 +168,25 @@ and return its result and the question."
   (incant-test-with-fake-incant
     (pcase-let ((`(,result ,question) (incant-test-setup t t)))
       (should (null result))
-      (dolist (file (list (concat incant--command-model ".tar.bz2") (concat incant--dictation-model ".tar.bz2") "silero_vad.onnx"))
+      (dolist (file (list (concat incant--command-model ".tar.bz2") (concat incant--dictation-model ".tar.bz2")
+                          (concat incant--wake-model ".tar.bz2") "silero_vad.onnx"))
         (should (string-search (concat incant--models-url file) question)))
-      (should (string-search (concat incant--wake-models-url incant--wake-model ".tar.bz2") question))
       (should (equal (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))
                      (list (concat "allow " (incant--emacs-executable))
-                           (concat "model add -yes " incant--command-model)
-                           (concat "model add -yes " incant--dictation-model)
-                           (concat "model add -yes " incant--wake-model))))
+                           (concat "model add -yes -mirror " incant--models-url " " incant--command-model)
+                           (concat "model add -yes -mirror " incant--models-url " " incant--dictation-model)
+                           (concat "model add -yes -mirror " incant--models-url " " incant--wake-model))))
       (should (seq-find (lambda (m) (string-match-p "10 MB of 20 MB" m)) messages)))))
 
-(ert-deftest incant-setup-models-approves-emacs-though-a-download-fails ()
+(ert-deftest incant-setup-models-goes-on-past-a-download-that-fails ()
   (incant-test-with-fake-incant
     (with-temp-file incant-program
       (insert "#!/bin/sh\necho \"$@\" >> " (shell-quote-argument args)
               "\ncase \"$*\" in *" incant--dictation-model "*) echo cut off; exit 1;; esac\n"))
-    (should (car (incant-test-setup t t)))
-    (should (member (concat "allow " (incant--emacs-executable))
-                    (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))))))
+    (should (string-search (concat incant--dictation-model ": cut off") (car (incant-test-setup t t))))
+    (let ((ran (with-temp-buffer (insert-file-contents args) (split-string (buffer-string) "\n" t))))
+      (should (member (concat "allow " (incant--emacs-executable)) ran))
+      (should (member (concat "model add -yes -mirror " incant--models-url " " incant--wake-model) ran)))))
 
 (ert-deftest incant-setup-models-declined-runs-nothing ()
   (incant-test-with-fake-incant

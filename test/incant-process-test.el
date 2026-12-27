@@ -27,6 +27,9 @@
   (with-temp-buffer
     (when (file-exists-p (concat file ".received"))
       (insert-file-contents (concat file ".received")))
+    ;; The helper may still be writing the last line.
+    (goto-char (point-max))
+    (delete-region (line-beginning-position) (point-max))
     (mapcar (lambda (l) (json-parse-string l :object-type 'alist :null-object nil :false-object nil))
             (split-string (buffer-string) "\n" t))))
 

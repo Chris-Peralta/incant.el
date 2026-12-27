@@ -1,0 +1,122 @@
+# Run by hand on main to release, choosing patch, minor or major:
+# incant.el's version goes up by that part. Once the checks pass and the
+# pinned Incant installs the models, the upload job packs them again into a
+# draft release, commits the version and tags v<version>, and the publish
+# job publishes the draft. The upload comes first, since
+# incant-setup-models on main downloads from the release its version names.
+# A run that failed can be run again: what is already pushed is kept.
+#
+# Releases are immutable, so a published model never changes, and each
+# release carries the models of its version. The upload runs in the
+# `release` environment (main only, approved by the author), and only it
+# and publishing may write to the repository. They run no action but
+# GitHub's own and take no files from the other jobs: the models are
+# checked against the hashes in tools/package-release.sh. If main moved
+# since the run started, the push fails and only a draft is left.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increment
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: next
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          old=$(sed -n 's/^;; Version: //p' incant.el)
+          IFS=. read -r major minor patch <<< "$old"
+          case $BUMP in
+            major) new=$((major + 1)).0.0 ;;
+            minor) new=$major.$((minor + 1)).0 ;;
+            patch) new=$major.$minor.$((patch + 1)) ;;
+          esac
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+  check:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@v8.0
+        with:
+          version: '30.1'
+      - run: tools/set-version.sh "$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+      - run: tools/check.sh
+  models:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: purcell/setup-emacs@v8.0
+        with:
+          version: '30.1'
+      - run: tools/package-release.sh
+      - run: tools/smoke-release.sh
+  upload:
+    needs: [version, check, models]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: v${{ needs.version.outputs.version }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: See whether an earlier attempt pushed this version
+        id: earlier
+        run: |
+          pushed=$(git ls-remote origin "refs/tags/$TAG")
+          echo "pushed=${pushed:+yes}" >> "$GITHUB_OUTPUT"
+      # Before the version is set: the models come from the last release.
+      - if: "!steps.earlier.outputs.pushed"
+        run: tools/package-release.sh
+      - name: Upload a draft
+        if: "!steps.earlier.outputs.pushed"
+        run: |
+          # One a failed run left.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" out/* --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Commit, tag and push
+        if: "!steps.earlier.outputs.pushed"
+        run: |
+          tools/set-version.sh "$VERSION"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Release $TAG"
+          git tag "$TAG"
+          git push --atomic origin HEAD:main "$TAG"
+  publish:
+    needs: [version, upload]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          for wait in 5 15 30 0; do
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest && exit
+            sleep $wait
+          done
+          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}

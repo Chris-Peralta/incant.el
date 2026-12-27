@@ -11,11 +11,15 @@
 ;; `user-emacs-directory'.  Uses curl, tar, ssh-keygen and sha256sum or
 ;; shasum, which Linux and macOS have.  Then `incant-setup-models' shows
 ;; the models' URLs and, once the user agrees, has `incant model add'
-;; download them from Sherpa-ONNX's release and approves this Emacs.
+;; download them from incant.el's release and approves this Emacs.
 
 ;;; Code:
 
 (require 'incant-process)
+
+(defconst incant-version "0.0.3"
+  "This incant.el's version, whose release has its models.
+The release workflow sets it, with the header's in incant.el.")
 
 (defconst incant-helper-version "0.5.1"
   "The Incant release incant.el installs and is checked against, its tag
@@ -174,9 +178,9 @@ one the OS names, as Incant reads it, not a wrapper script that ran it."
         (string-remove-suffix " (deleted)" (file-symlink-p exe))
       (file-truename (expand-file-name invocation-name invocation-directory)))))
 
-;; The models incant model add downloads by default, from these releases.
-(defconst incant--models-url "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/")
-(defconst incant--wake-models-url "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/")
+;; Each incant.el release carries these, packed by tools/package-release.sh.
+(defconst incant--models-url
+  (format "https://github.com/Chris-Peralta/incant.el/releases/download/v%s/" incant-version))
 (defconst incant--command-model "sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000")
 (defconst incant--dictation-model "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")
 (defconst incant--wake-model "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -193,8 +197,7 @@ area.  CALLBACK, if given, gets nil once done, or an error string."
   (let* ((models `(,incant--command-model ,@(when dictation (list incant--dictation-model))
                                           ,incant--wake-model))
          (urls (append (mapcar (lambda (m)
-                                 (concat (if (equal m incant--wake-model) incant--wake-models-url incant--models-url)
-                                         m ".tar.bz2"))
+                                 (concat incant--models-url m ".tar.bz2"))
                                models)
                        (list (concat incant--models-url "silero_vad.onnx")))))
     (if (not (y-or-n-p (format "incant model add downloads what it lacks of:\n  %s\nDownload? "
@@ -204,19 +207,20 @@ area.  CALLBACK, if given, gets nil once done, or an error string."
       (incant--setup-run
        ;; Approved first, so a failed optional download leaves Emacs usable.
        (cons (list "allow" (incant--emacs-executable))
-             (mapcar (lambda (m) (list "model" "add" "-yes" m)) models))
+             (mapcar (lambda (m) (list "model" "add" "-yes" "-mirror" incant--models-url m)) models))
        (lambda (err)
          (if err
-             (message "incant: incant failed: %s" err)
+             (message "incant: setup did not finish: %s" err)
            (message "incant: Incant is set up; M-x incant-on to start"))
          (when callback (funcall callback err)))))))
 
-(defun incant--setup-run (commands callback)
+(defun incant--setup-run (commands callback &optional errors)
   "Run incant with each of COMMANDS, a list of argument lists, in turn,
-showing each line it prints.  CALLBACK gets nil once all succeed, or the
-failing one's output."
+showing each line it prints, and going on past one that fails.
+CALLBACK gets nil once all succeed, or the failing ones' output.
+ERRORS are the failures so far."
   (if (null commands)
-      (funcall callback nil)
+      (funcall callback (and errors (string-join (nreverse errors) "\n")))
     (let ((buf (generate-new-buffer " *incant-setup*")))
       (make-process
        :name "incant-setup" :buffer buf :noquery t :connection-type 'pipe
@@ -231,9 +235,9 @@ failing one's output."
                      (let ((ok (eql (process-exit-status proc) 0))
                            (out (with-current-buffer buf (string-trim (buffer-string)))))
                        (kill-buffer buf)
-                       (if ok
-                           (incant--setup-run (cdr commands) callback)
-                         (funcall callback (format "incant %s: %s" (string-join (car commands) " ") out))))))))))
+                       (unless ok
+                         (push (format "incant %s: %s" (string-join (car commands) " ") out) errors))
+                       (incant--setup-run (cdr commands) callback errors))))))))
 
 (provide 'incant-install)
 ;;; incant-install.el ends here

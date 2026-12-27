@@ -81,8 +81,8 @@ with Incant's release key, which incant.el carries
 (`incant-release-key`), and names that release, checks the archive
 against it, and unpacks it into `~/.emacs.d/incant/`. Then
 `incant-setup-models` shows the URLs of the models it will download
-from Sherpa-ONNX's releases, the one that hears the wake phrase while
-asleep among them, and once you agree runs `incant model add`,
+from the release of your incant.el's version, the one that hears the wake phrase
+while asleep among them, and once you agree runs `incant model add`,
 which downloads them into Incant's data directory, each checked against
 the release's `checksum.txt`, and `incant allow`, which approves this
 Emacs. It needs `curl`, `tar` and `ssh-keygen`, which Linux and macOS
