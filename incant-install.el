@@ -21,7 +21,7 @@
   "This incant.el's version, whose release has its models.
 The release workflow sets it, with the header's in incant.el.")
 
-(defconst incant-helper-version "0.5.1"
+(defconst incant-helper-version "0.5.2"
   "The Incant release incant.el installs and is checked against, its tag
 without the v.  tools/incant-bin.sh reads it.")
 
